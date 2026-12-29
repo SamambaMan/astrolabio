@@ -232,3 +232,62 @@ work is short) and raise it only if concurrent chart load requires it.
 | `docker compose --profile test run --rm test` | PASS — 226 passed (incl. 27 oracle) |
 | `docker compose --profile dev up` (app-dev: uvicorn + Vite) | PASS — both alive, Vite on 5174, `/api` proxy 200 |
 | Host gates: ruff check, ruff format --check, mypy src, pytest | PASS — 199 passed, 27 deselected |
+
+---
+
+## 7. Live deployment record (2026-12-29 — first production deploy)
+
+**Architecture:** `visitor → Cloudflare edge (HTTPS) → cloudflared tunnel
+(outbound only, zero open ports) → Coolify proxy (127.0.0.1:80) → app
+container :8000`. Site: **https://astrolabio.samamba.dev** (zone
+`samamba.dev`, DNS = auto-created CNAME `<tunnel-id>.cfargotunnel.com`,
+proxied — origin IP never exposed).
+
+### Exact Coolify settings used (as the UI presented them)
+
+| Setting | Value |
+|---|---|
+| Build pack | Dockerfile |
+| Base Directory | `/` |
+| Dockerfile Location | `backend/Dockerfile` |
+| **Docker build stage target** | `prod` (field lives on the app's General page and only renders when build pack = Dockerfile) |
+| Ports Exposes | `8000` |
+| Domains | `https://astrolabio.samamba.dev`, **Redirect HTTP to HTTPS = Disabled** — mandatory with the tunnel (tunnel→proxy hop is HTTP; a redirect loops) |
+| Environment | `GOOGLE_GEOCODER_API_KEY`: **Runtime = available, Build time = "Not available during build"** (build-time marking made Coolify pass it as `--build-arg` → BuildKit `SecretsUsedInArgOrEnv` warning; runtime-only is the contract, §10.7) |
+
+**Tunnel:** Zero Trust → Networking → Tunnels → `astrolabio-coolify`
+(Docker connector) → token stored in the Coolify **Cloudflared** one-click
+service → one route `astrolabio.samamba.dev` → `http://127.0.0.1:80` (the
+Coolify proxy — one route serves any future app; add subdomains, not
+tunnels).
+
+### Edge security (Cloudflare)
+
+- Always Use HTTPS: **On** (`http://` → 301)
+- HSTS: **`max-age=15552000; includeSubDomains; preload`** (180 days; the
+  CF HSTS wizard's Max Age field silently defaults to `0` = "disable HSTS"
+  — set it explicitly)
+- Transform rule: `X-Content-Type-Options: nosniff`
+- **Accepted residuals (owner decision, 2026-12-29):** `X-Frame-Options`
+  and `Referrer-Policy` not set; Min TLS left at CF default (assumed 1.2);
+  FastAPI `/docs` + `/openapi.json` left enabled (the contract is public
+  in the repo anyway).
+
+### Verification & penetration test (2026-12-29, owner-authorized, non-destructive)
+
+Full chain live-checked: `/` (SPA) · `/healthz` · `/api/capabilities` ·
+`/api/geocode` (live Google) · `POST /api/chart` (12 bodies,
+`de440_apparent`) — all 200 through edge+tunnel+proxy.
+
+Probe results: path traversal ×6 variants blocked (no file content ever
+served — `.env`/`.git`/`openapi.yaml` fall back to `index.html`); input
+edges clean (no stack traces / path leaks); strict schema rejects extra
+fields; no CORS headers, no cookies; unknown `Host` → CF 403; geocoder
+rate limit enforced at 10/s (Google bill capped by construction); TLSv1.3
+with valid edge cert. Load test: **1,700 requests up to 60 concurrent →
+0 failures**, graceful queueing, healthy after; sustained ceiling
+**~21–22 chart computations/s** (single gunicorn worker; raise
+`WEB_CONCURRENCY` only if the LXC has RAM headroom — +~84 MB/worker,
+§5). Coolify gotchas hit: domain/redirect changes apply **only after
+redeploy**; `too many redirects` = the HTTP→HTTPS redirect being on
+somewhere (domain row *or* instance settings).
