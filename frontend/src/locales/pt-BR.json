@@ -59,6 +59,15 @@
     "houseSystemLabel": "Sistema de casas",
     "houseSystemHint": "As casas são baseadas no horizonte (astronômicas) e independentes das constelações.",
     "equalConventionNote": "Casas iguais são uma convenção — 12 × 30° contados a partir do Ascendente — não geometria do horizonte. Exibidas para comparação e sinalizadas como tal.",
+    "share": {
+      "button": "Compartilhar link do mapa",
+      "copied": "Link copiado para a área de transferência.",
+      "shared": "Link compartilhado.",
+      "privacy": "Qualquer pessoa com este link pode ver estes dados de nascimento.",
+      "manualLabel": "Link compartilhável",
+      "manualHint": "O compartilhamento automático não está disponível neste navegador — copie o link acima.",
+      "unavailable": "Preencha os dados de nascimento para criar um link compartilhável."
+    },
     "compute": "Calcular mapa",
     "computing": "Calculando…",
     "errors": {

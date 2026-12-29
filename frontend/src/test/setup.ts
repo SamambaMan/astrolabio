@@ -14,4 +14,10 @@ afterEach(async () => {
     await i18n.changeLanguage('en');
   }
   document.documentElement.lang = 'en';
+  // Share-link tests set location.hash; always reset it so tests stay isolated.
+  try {
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+  } catch {
+    // ignore unavailable history
+  }
 });

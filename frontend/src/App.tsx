@@ -30,6 +30,7 @@ import { failureMessageOrGeneric, isBackendUnavailable } from './lib/errors';
 import type { UiFailure } from './lib/errors';
 import { DEFAULT_BIRTH_FORM_VALUES, DEFAULT_OFFSET_PREFERENCE } from './lib/formDefaults';
 import { formatYear, utcYearOfIso } from './lib/format';
+import { decodeShareHash } from './lib/share';
 import type { BirthFormErrors, BirthFormField, BirthFormValues } from './lib/validation';
 import { validateBirthForm, withOffsetPreference } from './lib/validation';
 
@@ -68,7 +69,15 @@ export default function App() {
   const [constellationsFailed, setConstellationsFailed] = useState(false);
   const [referenceAttempt, setReferenceAttempt] = useState(0);
 
-  const [values, setValues] = useState<BirthFormValues>(DEFAULT_BIRTH_FORM_VALUES);
+  // Shareable chart links (SPEC §7.10, Q11): parse `#c=<token>` synchronously
+  // during state initialization so a pasted link fills every field BEFORE the
+  // first-load compute effect below runs (→ auto-generated chart, no extra
+  // clicks). Invalid / foreign / malformed tokens are silently ignored and the
+  // default birth stays. The hash is intentionally left in the address bar.
+  const [values, setValues] = useState<BirthFormValues>(() => {
+    if (typeof window === 'undefined') return DEFAULT_BIRTH_FORM_VALUES;
+    return decodeShareHash(window.location.hash) ?? DEFAULT_BIRTH_FORM_VALUES;
+  });
   const [errors, setErrors] = useState<BirthFormErrors>({});
   const [computing, setComputing] = useState(false);
   const [chart, setChart] = useState<ChartResponse | null>(null);

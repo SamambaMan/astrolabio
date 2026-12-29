@@ -59,6 +59,15 @@
     "houseSystemLabel": "House system",
     "houseSystemHint": "Houses are horizon-based (astronomical) and independent of the constellations.",
     "equalConventionNote": "Equal houses are a convention — 12 × 30° counted from the Ascendant — not horizon geometry. Shown for comparison and flagged as such.",
+    "share": {
+      "button": "Share chart link",
+      "copied": "Link copied to the clipboard.",
+      "shared": "Link shared.",
+      "privacy": "Anyone with this link can see these birth details.",
+      "manualLabel": "Shareable link",
+      "manualHint": "Automatic sharing is unavailable in this browser — copy the link above.",
+      "unavailable": "Complete the birth data to create a shareable link."
+    },
     "compute": "Compute chart",
     "computing": "Computing…",
     "errors": {

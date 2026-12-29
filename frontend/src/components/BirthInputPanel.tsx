@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   CapabilitiesResponse,
@@ -7,6 +8,12 @@ import type {
 } from '../api/types';
 import { intlLocale } from '../i18n';
 import { formatYear } from '../lib/format';
+import {
+  SHARE_DEFAULT_LIMITS,
+  SHARE_HASH_PREFIX,
+  buildShareUrl,
+  encodeShareToken,
+} from '../lib/share';
 import type { BirthFormErrors, BirthFormField, BirthFormValues } from '../lib/validation';
 import { BackendUnavailable } from './BackendUnavailable';
 import { DstBanner } from './DstBanner';
@@ -31,6 +38,8 @@ const TZ_SUGGESTIONS = [
   'Europe/Paris',
   'Asia/Tokyo',
 ] as const;
+
+type ShareStatus = 'idle' | 'shared' | 'copied' | 'manual';
 
 interface BirthInputPanelProps {
   values: BirthFormValues;
@@ -63,6 +72,93 @@ export function BirthInputPanel({
 }: BirthInputPanelProps) {
   const { t, i18n } = useTranslation();
   const locale = intlLocale(i18n.language);
+
+  const [shareStatus, setShareStatus] = useState<ShareStatus>('idle');
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
+  const shareTimerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    },
+    [],
+  );
+
+  const shareLimits = useMemo(
+    () => ({
+      minYear: capabilities?.supported_year_min ?? SHARE_DEFAULT_LIMITS.minYear,
+      maxYear: capabilities?.supported_year_max ?? SHARE_DEFAULT_LIMITS.maxYear,
+    }),
+    [capabilities],
+  );
+  // Token of the CURRENT form state (all fields incl. house system + tz mode);
+  // null while the form is incomplete/invalid → share button disabled.
+  const shareToken = useMemo(() => encodeShareToken(values, shareLimits), [values, shareLimits]);
+
+  const scheduleShareReset = (): void => {
+    if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = window.setTimeout(() => {
+      shareTimerRef.current = null;
+      setShareStatus('idle');
+    }, 3500);
+  };
+
+  const copyToClipboard = async (url: string): Promise<boolean> => {
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(url);
+        return true;
+      }
+    } catch {
+      // Permission denied / insecure context → fall through to the manual fallback.
+    }
+    return false;
+  };
+
+  /**
+   * Share the chart link (SPEC §7.10): build URL from current form state, sync
+   * location.hash via history.replaceState (manual address-bar copy works),
+   * then navigator.share (mobile) → clipboard.writeText → revealed read-only
+   * input fallback.
+   */
+  const handleShare = async (): Promise<void> => {
+    if (shareToken === null) return;
+    const url = buildShareUrl(window.location.origin, window.location.pathname, shareToken);
+    window.history.replaceState(
+      null,
+      '',
+      `${window.location.pathname}${window.location.search}${SHARE_HASH_PREFIX}${shareToken}`,
+    );
+    setShareUrl(url);
+
+    const shareNavigator = navigator as Navigator & {
+      share?: (data: { url: string }) => Promise<void>;
+    };
+    if (typeof shareNavigator.share === 'function') {
+      try {
+        await shareNavigator.share({ url });
+        setShareStatus('shared');
+        scheduleShareReset();
+        return;
+      } catch (error) {
+        // Dismissing the native share sheet is not an error to recover from.
+        if (typeof error === 'object' && error !== null && 'name' in error) {
+          if ((error as { name?: string }).name === 'AbortError') return;
+        }
+      }
+    }
+    const copied = await copyToClipboard(url);
+    if (copied) {
+      setShareStatus('copied');
+      scheduleShareReset();
+      return;
+    }
+    setShareStatus('manual');
+  };
 
   const minYear = capabilities?.supported_year_min ?? null;
   const maxYear = capabilities?.supported_year_max ?? null;
@@ -293,6 +389,67 @@ export function BirthInputPanel({
         >
           {computing ? t('input.computing') : t('input.compute')}
         </button>
+
+        {/* Shareable chart link (SPEC §7.10): built from the current form state */}
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            data-testid="share-button"
+            onClick={() => {
+              void handleShare();
+            }}
+            disabled={shareToken === null}
+            aria-describedby="share-privacy"
+            title={t('input.share.privacy')}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-aurora-500/60 bg-aurora-500/10 px-4 py-2 text-sm font-medium text-aurora-200 transition-colors hover:border-aurora-400 hover:bg-aurora-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6.8 9.2a3 3 0 0 0 4.2 0l2-2a3 3 0 0 0-4.2-4.2l-1 1" />
+              <path d="M9.2 6.8a3 3 0 0 0-4.2 0l-2 2a3 3 0 0 0 4.2 4.2l-1 1" />
+            </svg>
+            {t('input.share.button')}
+          </button>
+
+          {shareStatus === 'manual' && shareUrl !== null && (
+            <>
+              <input
+                type="text"
+                readOnly
+                autoFocus
+                value={shareUrl}
+                data-testid="share-url-input"
+                aria-label={t('input.share.manualLabel')}
+                onFocus={(event) => event.currentTarget.select()}
+                onClick={(event) => event.currentTarget.select()}
+                className={`${inputClass} font-mono text-xs`}
+              />
+              <p role="status" className={hintClass}>
+                {t('input.share.manualHint')}
+              </p>
+            </>
+          )}
+
+          {(shareStatus === 'copied' || shareStatus === 'shared') && (
+            <p role="status" data-testid="share-feedback" className="text-xs text-aurora-300">
+              {shareStatus === 'copied' ? t('input.share.copied') : t('input.share.shared')}
+            </p>
+          )}
+
+          {shareToken === null && <p className={hintClass}>{t('input.share.unavailable')}</p>}
+
+          <p id="share-privacy" className={hintClass}>
+            {t('input.share.privacy')}
+          </p>
+        </div>
 
         {dst && (dst.birth.ambiguous || dst.birth.nonexistent) && (
           <DstBanner

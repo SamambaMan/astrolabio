@@ -4,7 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { mockChart } from './api/mocks';
 import type { ChartRequest } from './api/types';
+import { DEFAULT_BIRTH_FORM_VALUES } from './lib/formDefaults';
 import { browserTimeZone } from './lib/format';
+import { decodeShareHash, encodeShareToken } from './lib/share';
+import type { BirthFormValues } from './lib/validation';
 import { installApiFetch, jsonReply, withoutChiron } from './test/fetchStub';
 import type { ApiFetchStub } from './test/fetchStub';
 
@@ -21,7 +24,19 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // Share tests stub Web Share / clipboard on navigator; always restore.
+  Reflect.deleteProperty(navigator, 'clipboard');
+  Reflect.deleteProperty(navigator, 'share');
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
 });
+
+function mockClipboard(writeText: (text: string) => Promise<void>): void {
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+}
+
+function mockShare(share: (data: { url: string }) => Promise<void>): void {
+  Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+}
 
 /** Render the app and wait for the fixture chart to finish computing. */
 async function renderApp(): Promise<void> {
@@ -731,5 +746,219 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(sectorPathClass(taurus())).toBe(DEFAULT_ODD);
     // Pinned sector's tooltip comes back once hover ends (tooltip behavior unchanged)
     expect(screen.getByTestId('wheel-tooltip')).toHaveTextContent('Aries');
+  });
+
+  it('share button builds the URL from current form state, syncs location.hash and copies to the clipboard (SPEC §7.10)', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    mockClipboard(writeText);
+    await renderApp();
+
+    // Privacy note is always visible next to the action
+    expect(
+      screen.getByText('Anyone with this link can see these birth details.'),
+    ).toBeInTheDocument();
+    const shareButton = screen.getByRole('button', { name: 'Share chart link' });
+    expect(shareButton).toBeEnabled();
+    expect(shareButton).toHaveAttribute('aria-describedby', 'share-privacy');
+
+    // Change fields first: the token must be built from the CURRENT form state
+    fireEvent.change(screen.getByLabelText('House system'), { target: { value: 'koch' } });
+    fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
+    await user.click(shareButton);
+
+    const feedback = await screen.findByTestId('share-feedback');
+    expect(feedback).toHaveTextContent('Link copied to the clipboard.');
+
+    const expectedToken = encodeShareToken({
+      ...DEFAULT_BIRTH_FORM_VALUES,
+      houseSystem: 'koch',
+      latitude: '-23.55',
+    }) as string;
+    const expectedUrl = `${window.location.origin}${window.location.pathname}#c=${expectedToken}`;
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(writeText).toHaveBeenCalledWith(expectedUrl);
+    expect(window.location.hash).toBe(`#c=${expectedToken}`);
+    expect(decodeShareHash(window.location.hash)).toMatchObject({
+      houseSystem: 'koch',
+      latitude: '-23.55',
+      longitude: '-74.006',
+      tzMode: 'iana',
+      tz: 'America/New_York',
+      datetimeLocal: '2026-11-01T01:30:00',
+    });
+  });
+
+  it('prefers navigator.share on mobile and does not touch the clipboard', async () => {
+    const user = userEvent.setup();
+    const share = vi.fn().mockResolvedValue(undefined);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    mockShare(share);
+    mockClipboard(writeText);
+    await renderApp();
+
+    await user.click(screen.getByRole('button', { name: 'Share chart link' }));
+    const feedback = await screen.findByTestId('share-feedback');
+    expect(feedback).toHaveTextContent('Link shared.');
+
+    const expectedToken = encodeShareToken(DEFAULT_BIRTH_FORM_VALUES) as string;
+    const expectedUrl = `${window.location.origin}${window.location.pathname}#c=${expectedToken}`;
+    expect(share).toHaveBeenCalledTimes(1);
+    expect(share).toHaveBeenCalledWith({ url: expectedUrl });
+    expect(writeText).not.toHaveBeenCalled();
+    expect(window.location.hash).toBe(`#c=${expectedToken}`);
+  });
+
+  it('falls back to a revealed read-only link field when clipboard and Web Share are unavailable or rejected', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn().mockRejectedValue(new Error('permission denied')) },
+    });
+    await renderApp();
+    await user.click(screen.getByRole('button', { name: 'Share chart link' }));
+
+    const input = await screen.findByTestId('share-url-input');
+    const expectedToken = encodeShareToken(DEFAULT_BIRTH_FORM_VALUES) as string;
+    expect(input).toHaveValue(
+      `${window.location.origin}${window.location.pathname}#c=${expectedToken}`,
+    );
+    expect(input).toHaveAttribute('readonly');
+    expect(
+      screen.getByText(/Automatic sharing is unavailable in this browser/),
+    ).toBeInTheDocument();
+    expect(window.location.hash).toBe(`#c=${expectedToken}`);
+  });
+
+  it('shows the manual link field when the browser has no clipboard API at all', async () => {
+    // No userEvent.setup() here on purpose: it installs its own clipboard stub.
+    // jsdom itself exposes neither navigator.share nor navigator.clipboard.
+    await renderApp();
+    expect(typeof (navigator as Navigator & { share?: unknown }).share).toBe('undefined');
+    expect(navigator.clipboard).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Share chart link' }));
+
+    const input = await screen.findByTestId('share-url-input');
+    const expectedToken = encodeShareToken(DEFAULT_BIRTH_FORM_VALUES) as string;
+    expect(input).toHaveValue(
+      `${window.location.origin}${window.location.pathname}#c=${expectedToken}`,
+    );
+    expect(window.location.hash).toBe(`#c=${expectedToken}`);
+  });
+
+  it('disables sharing while the form is incomplete and explains why', async () => {
+    await renderApp();
+    const shareButton = screen.getByRole('button', { name: 'Share chart link' });
+    expect(shareButton).toBeEnabled();
+
+    fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '' } });
+    expect(shareButton).toBeDisabled();
+    expect(
+      screen.getByText('Complete the birth data to create a shareable link.'),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '10' } });
+    expect(shareButton).toBeEnabled();
+  });
+
+  it('hydrates the form from a #c= link (fixed-offset mode) before the first-load compute and fires the chart request', async () => {
+    const sharedValues: BirthFormValues = {
+      datetimeLocal: '1900-01-01T12:00:00',
+      tzMode: 'offset',
+      tz: '',
+      offsetSeconds: '-11028',
+      latitude: '-23.5505',
+      longitude: '-46.6333',
+      houseSystem: 'koch',
+    };
+    const token = encodeShareToken(sharedValues) as string;
+    window.location.hash = `#c=${token}`;
+
+    render(<App />);
+    await screen.findByTestId('chart-wheel', {}, { timeout: 3000 });
+
+    // Fields are filled from the token (fixed-offset branch). jsdom's
+    // datetime-local input omits zero seconds in its displayed value; the
+    // request body below still carries the full second precision.
+    expect(screen.getByLabelText('Local date & time (wall clock)')).toHaveValue('1900-01-01T12:00');
+    expect(screen.getByLabelText('Fixed UTC offset')).toBeChecked();
+    expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-11028');
+    expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5505');
+    expect(screen.getByLabelText('Longitude (°)')).toHaveValue('-46.6333');
+    expect(screen.getByLabelText('House system')).toHaveValue('koch');
+
+    // The existing first-load effect computed the hydrated birth automatically
+    const chartCalls = api.callsTo('/api/chart');
+    expect(chartCalls).toHaveLength(1);
+    expect(chartCalls[0]?.body).toEqual({
+      birth: {
+        datetime_local: '1900-01-01T12:00:00',
+        utc_offset_seconds: -11028,
+        latitude: -23.5505,
+        longitude: -46.6333,
+        altitude_m: 0,
+      },
+      house_system: 'koch',
+    });
+    // The hash stays in the address bar (single-page app; never cleared)
+    expect(window.location.hash).toBe(`#c=${token}`);
+  });
+
+  it('hydrates an IANA-mode link with second precision, coordinates and house system', async () => {
+    const sharedValues: BirthFormValues = {
+      datetimeLocal: '2026-03-15T14:30:45',
+      tzMode: 'iana',
+      tz: 'Europe/Lisbon',
+      offsetSeconds: '0',
+      latitude: '38.7223',
+      longitude: '-9.1393',
+      houseSystem: 'campanus',
+    };
+    const token = encodeShareToken(sharedValues) as string;
+    window.location.hash = `#c=${token}`;
+
+    render(<App />);
+    await screen.findByTestId('chart-wheel', {}, { timeout: 3000 });
+
+    expect(screen.getByLabelText('IANA time zone')).toHaveValue('Europe/Lisbon');
+    expect(screen.getByLabelText('Local date & time (wall clock)')).toHaveValue(
+      '2026-03-15T14:30:45',
+    );
+    expect(screen.getByLabelText('House system')).toHaveValue('campanus');
+    expect(screen.getByLabelText('Latitude (°)')).toHaveValue('38.7223');
+    expect(screen.getByLabelText('Longitude (°)')).toHaveValue('-9.1393');
+    expect(api.callsTo('/api/chart')).toHaveLength(1);
+    expect(api.callsTo('/api/chart')[0]?.body).toEqual({
+      birth: {
+        datetime_local: '2026-03-15T14:30:45',
+        tz: 'Europe/Lisbon',
+        latitude: 38.7223,
+        longitude: -9.1393,
+        altitude_m: 0,
+        offset_preference: 'earlier',
+      },
+      house_system: 'campanus',
+    });
+    expect(window.location.hash).toBe(`#c=${token}`);
+  });
+
+  it('ignores an invalid #c= token and keeps the default birth behaviour (no error UI)', async () => {
+    window.location.hash = '#c=this-is-not-a-valid-token';
+    await renderApp();
+
+    expect(screen.getByLabelText('Local date & time (wall clock)')).toHaveValue('2026-11-01T01:30');
+    expect(screen.getByLabelText('IANA time zone')).toHaveValue(DEFAULT_BIRTH_FORM_VALUES.tz);
+    expect(screen.getByLabelText('Latitude (°)')).toHaveValue(DEFAULT_BIRTH_FORM_VALUES.latitude);
+    expect(screen.getByLabelText('Longitude (°)')).toHaveValue(DEFAULT_BIRTH_FORM_VALUES.longitude);
+    expect(screen.getByLabelText('House system')).toHaveValue(
+      DEFAULT_BIRTH_FORM_VALUES.houseSystem,
+    );
+    expect(api.callsTo('/api/chart')).toHaveLength(1);
+    expect((api.callsTo('/api/chart')[0]?.body as ChartRequest).birth.datetime_local).toBe(
+      DEFAULT_BIRTH_FORM_VALUES.datetimeLocal,
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // The foreign/invalid hash is simply ignored — not cleared, no error
+    expect(window.location.hash).toBe('#c=this-is-not-a-valid-token');
   });
 });

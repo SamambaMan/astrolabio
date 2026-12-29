@@ -452,6 +452,43 @@ server-rendered wheel repeats Q9's rejected drift path).
 - **Verification:** after deploy, `curl` the live head + a real share
   preview (Facebook Sharing Debugger / Slack) — owner confirms visually.
 
+### 7.10 Shareable chart links (DECIDED Q11, 2026-12-29)
+
+Frontend-only (no contract change): the chart POST already exists; the
+link just hydrates the form and triggers the existing first-load compute.
+
+- **URL form:** `https://astrolabio.samamba.dev/#c=<base64url-token>` —
+  anchor transport by design: **birth data never reaches any server**
+  (fragments are not sent in HTTP requests; Cloudflare/gunicorn logs stay
+  clean of birth times/places).
+- **Payload v1 (bit-packed, little-endian):** `version(4b)=1`,
+  `tz_mode(1b)` · `days_since_1550-01-01(19b)` · `minute_of_day(11b)` ·
+  `second(6b)` · `lat_µdeg int32` · `lon_µdeg int32` ·
+  `house_system(3b)` · [if tz_mode=0: tz name as UTF-8 tail; if 1:
+  `utc_offset_seconds int32` tail] → 14 or 18 fixed bytes + tail →
+  **base64url** unpadded. Exact round-trip at µ-degree / second precision.
+- **Decode & validate** against the same rules as the form (supported
+  year range from capabilities, lat ±90, lon ±180, valid house system,
+  non-empty tz / sane offset). **Any invalid, foreign-version, or
+  malformed token → silently ignored** (app opens with defaults; never
+  crash, never error-spam).
+- **Share button** (input panel): builds the token from the *current*
+  form state (incl. house system + tz/offset mode), syncs
+  `location.hash` (so copying the address bar manually also works), then
+  copies to clipboard (`navigator.share` when available on mobile;
+  graceful fallback when clipboard API unavailable). Confirmation feedback
+  + a **privacy note** ("anyone with this link can see these birth
+  details") — i18n keys in **both locales** (parity tests apply).
+- **Hydration:** parse the hash synchronously during state initialization
+  (before the first-load compute effect) so a pasted link fills every
+  field and generates the chart automatically.
+- **Tests:** encode→decode round-trip table (both tz modes, seconds,
+  negative offsets, µ-degree coords, all 5 house systems); malformed
+  tokens (wrong version, truncated, bad base64, out-of-range) → ignored;
+  share button builds expected URL + syncs hash + copies; hydration test
+  (render with `location.hash` → fields filled → chart request fired);
+  i18n parity for the new keys.
+
 **Non-goals for v1 UI:** transits overlay, progressions, synastry,
 printing/PDF was a non-goal until Q9 scoped it — the §7.8 print stylesheet is
 **shipped** (changelog 1.14). Accounts (Q5/§8),
@@ -487,6 +524,7 @@ zoom/pan, light theme remain non-goals.
 | **Q8** | **Geocoding:** UI city search — provider API vs. offline dataset vs. manual coords? | A) **Google Geocoding API first** (needs key + billing; note Google ToS restricts caching results — geocoded places must not be persisted server-side beyond policy) · B) offline cities dataset · C) manual coords only | **DECIDED: A with fallback chain** — try Google Geocoder for address→lat/lon; UI always allows manual lat/lon entry and shows city-level centroid as fallback when geocoding fails/unavailable. Offline dataset remains a v1.1 option. *Blocked on: user-supplied Google Cloud API key (env var, never committed).* |
 | **Q9** | **PDF export approach + content** (§7.8): how should chart printing/PDF work (formerly a v1 non-goal), and what does it contain? | A) print stylesheet + `window.print()` · B) client-side jsPDF + svg2pdf · C) server-side Playwright `POST /api/export/pdf` · D) Python (WeasyPrint/ReportLab) | **DECIDED: A** — browser print + `@media print` yields decent vector-quality PDF from the existing single-screen layout (print palette flip, `@page` A4, fixed repeating provenance footer, panels forced visible). Zero new deps; foundation reusable if C is ever wanted. **D rejected**: re-implements the wheel in Python → geometry drift. **Content: wheel + positions tables** (+ birth data + provenance footer; ingresses excluded). Chrome = reference renderer, owner verifies via print preview. |
 | **Q10** | **Social preview (Open Graph)** — how should shared links look? | A) static branded card (1200×630) in `frontend/public/` · B) dynamic per-chart OG images (server-rendered) · C) no image, text-only card | **DECIDED: A** — B is impossible today (charts have no shareable URLs; server-rendering the wheel repeats Q9's rejected drift path), C looks lame. The card shows the **real ChartWheel** (screenshot of the actual component — the no-drift rule applies to OG art too), composed once at 1200×630, committed as PNG + regeneration script. Static tags in `index.html` (crawlers don't run JS) → **English copy only** (crawler metadata, exempt from en/pt-BR parity tests); `og:image` = absolute prod URL. |
+| **Q11** | **Shareable chart links** — how do users share the exact chart they're looking at? | A) server-side `/<userhash>` short links (stored mapping) · B) anchor `#c=<token>` with client-side encoded payload · C) plain readable query params in the anchor | **DECIDED: B** — A rejected: requires server-side storage of birth records (violates the stateless/no-DB doctrine §10.1, GDPR-shaped liability, geocoder ToS) and "hash" implies one-way (impossible to reconstruct) — it would be a reversible encoding anyway. C rejected by owner: wants a compact opaque-looking token. **Payload v1:** bit-packed 14 bytes (mode flag, days-since-1550, minutes+seconds of day, µ-degree lat/lon int32, house-system enum, tz XOR utc-offset) + tz name as UTF-8 tail → **base64url** (`A-Za-z0-9-_`, ~40 chars) → `#c=<token>`. Anchor transport = **birth data never reaches any server log** (fragments aren't sent over HTTP; CF/gunicorn never see it). Version nibble for future migration; invalid/foreign tokens are ignored gracefully (defaults stay). |
 
 ---
 
@@ -708,3 +746,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.15** | 2026-12-29 | **Milestone 3 complete — container delivery (§10.1/§10.3):** `backend/Dockerfile` (multi-stage `uv-bin`/`frontend-builder`/`data` → `base` → `builder` → `prod`\|`dev`\|`test`; frontend built inside; DE440 fetched+SHA-verified at build in an early cached layer; prod re-verifies offline and asserts `import swisseph` fails; non-root, gunicorn+uvicorn workers on `0.0.0.0:$PORT`, `/healthz` HEALTHCHECK), root `compose.yaml` (profiles `web`/`app-dev`/`test`), root `.dockerignore` (excludes `.env`/`LOCAL-REFS.md`/`*.bsp`), `backend/data/LICENSE` (provenance: constbnd no-license fact + CDS terms, NAIF DE440 rules, Horizons query params), `docs/DEPLOY.md` (Coolify runbook + measured RSS 82.7 MB @1 worker / 141.4 MB @2), `backend/scripts/check_agpl.py` (AGPL containment assertion). Verified on Podman+Compose: prod up, SPA served, chart 200, **offline (`--network=none`) pass**, test profile 226 (199+27 oracle), dev profile smoke, host gates green. Tree fix: `.python-version` documented at `backend/` (uv convention), `.dockerignore` added. |
 | **1.16** | 2026-12-29 | **First production deploy — site live at https://astrolabio.samamba.dev** (owner's Proxmox/Coolify + Cloudflare Tunnel, zone samamba.dev; zero open ports, origin IP hidden). Full chain verified end-to-end (SPA, healthz, capabilities, live geocoder, chart w/ DE440 in prod image); geocoder key runtime-only (build-arg warning fixed). Edge hardening: Always-Use-HTTPS + HSTS 180 d + nosniff; accepted residuals recorded. Owner-authorized penetration test: **no exploitable findings** (traversal/input/CORS/host-header/rate-limit all pass); 1,700-req load test → 0 failures, ~21–22 charts/s single-worker ceiling. DEPLOY.md §7 = live settings record. |
 | **1.17** | 2026-12-29 | **Q10 decided: social preview = static branded OG card** — new §7.9 specifies the 1200×630 card (screenshot of the real ChartWheel, no redrawn geometry), required `<meta>` tags in `frontend/index.html` with absolute `og:image` URL, English-only crawler metadata (exempt from i18n parity), PNG-header size/weight test invariants. Dynamic per-chart OG rejected (no shareable chart URLs; server-rendered wheel = Q9's rejected drift path). |
+| **1.18** | 2026-12-29 | **Q11 decided: shareable chart links = anchor + bit-packed token (SPEC §7.10)** — `#c=<base64url>` payload v1 (14/18-byte bit-pack: date/time to the second, µ-degree coords, house system, tz XOR offset per §6.1); server-side `/<userhash>` rejected (stateless/no-DB doctrine, 'hash' is one-way anyway); anchor chosen so birth data never reaches CF/gunicorn logs. Share button (i18n ×2) + hash hydration of the existing first-load compute. Frontend-only, contract unchanged. |

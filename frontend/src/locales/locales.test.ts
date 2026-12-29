@@ -145,4 +145,26 @@ describe('locale files (en source, pt-BR parity)', () => {
     expect(enFlat['print.footerBrand']).toContain('Astrolabio');
     expect(ptFlat['print.footerBrand']).toContain('Astrolabio');
   });
+
+  it('provide the share-link keys in both languages (SPEC §7.10)', () => {
+    const shareKeys = [
+      'input.share.button',
+      'input.share.copied',
+      'input.share.shared',
+      'input.share.privacy',
+      'input.share.manualLabel',
+      'input.share.manualHint',
+      'input.share.unavailable',
+    ];
+    for (const key of shareKeys) {
+      expect(enFlat[key], `en:${key}`).toBeTruthy();
+      expect(ptFlat[key], `pt-BR:${key}`).toBeTruthy();
+    }
+    expect(enFlat['input.share.privacy']).toBe(
+      'Anyone with this link can see these birth details.',
+    );
+    expect(ptFlat['input.share.privacy']).toBe(
+      'Qualquer pessoa com este link pode ver estes dados de nascimento.',
+    );
+  });
 });
