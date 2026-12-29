@@ -38,6 +38,11 @@
 #   never extrapolated.
 # - No authentication or rate limiting in v1 (SPEC §6.1-12); the exception is a
 #   backend-operational consideration for the paid-key geocode proxy only.
+# - Geocode time zone (SPEC §7.11 / Q12; contract 0.4.0, additive):
+#   GeocodeResult.time_zone is the IANA zone tzfpy derives offline from the
+#   result's coordinates at response time, or null when no zone covers the
+#   point (open ocean, resolver miss) — the client then leaves its timezone
+#   field untouched. POST /api/chart is unchanged.
 # - Error responses carry no meta. /healthz carries no meta either: it is an
 #   infrastructure probe that must stay dependency-free (SPEC §10.1).
 # - The SPA served at "/" by FastAPI in production (SPEC §10.4) is static file
@@ -47,7 +52,7 @@ openapi: 3.1.0
 
 info:
   title: Astrolabio API
-  version: 0.3.1
+  version: 0.4.0
   description: |
     Astronomically accurate natal charts over the 13 real IAU ecliptic
     constellations (SPEC §1-§3). Positions come from Skyfield + JPL DE440,
@@ -1218,6 +1223,15 @@ components:
             type: string
           description: Provider result types (e.g. locality, political) for optional filtering.
           example: [locality, political]
+        # IANA zone name derived server-side from this result's coordinates
+        # via an offline tzfpy lookup at response time (SPEC §7.11 / Q12);
+        # null when no zone covers the point (open ocean, resolver miss) —
+        # the client then leaves its timezone field untouched. Additive and
+        # backward compatible (contract 0.4.0); POST /api/chart is unchanged
+        # (birth.tz stays required XOR utc_offset_seconds).
+        time_zone:
+          type: ["string", "null"]
+          example: America/Sao_Paulo
 
     GeocodeResponse:
       type: object

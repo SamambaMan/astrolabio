@@ -515,6 +515,8 @@ export interface components {
              *     ]
              */
             types: string[];
+            /** @example America/Sao_Paulo */
+            time_zone?: string | null;
         };
         GeocodeResponse: {
             /** @description May be empty (no match) — UI falls back to manual lat/lon (SPEC §3.6). */

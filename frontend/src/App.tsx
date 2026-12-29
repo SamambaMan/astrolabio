@@ -286,20 +286,37 @@ export default function App() {
     [],
   );
 
-  const handleGeocodePick = useCallback((latitude: number, longitude: number): void => {
-    setValues((previous) => ({
-      ...previous,
-      latitude: String(latitude),
-      longitude: String(longitude),
-    }));
-    setErrors((previous) => {
-      if (previous.latitude === undefined && previous.longitude === undefined) return previous;
-      const next = { ...previous };
-      delete next.latitude;
-      delete next.longitude;
-      return next;
-    });
-  }, []);
+  const handleGeocodePick = useCallback(
+    (latitude: number, longitude: number, timeZone: string | null): void => {
+      // Picking a result fills coords; a non-null derived IANA zone (SPEC §7.11)
+      // prefills the visible, editable tz input — only in IANA mode. Offset mode
+      // is left untouched (no silent mode switch). Null/absent → untouched.
+      setValues((previous) => ({
+        ...previous,
+        latitude: String(latitude),
+        longitude: String(longitude),
+        ...(timeZone !== null && timeZone !== '' && previous.tzMode === 'iana'
+          ? { tz: timeZone }
+          : {}),
+      }));
+      setErrors((previous) => {
+        const clearsTz = timeZone !== null && timeZone !== '';
+        if (
+          previous.latitude === undefined &&
+          previous.longitude === undefined &&
+          (!clearsTz || previous.tz === undefined)
+        ) {
+          return previous;
+        }
+        const next = { ...previous };
+        delete next.latitude;
+        delete next.longitude;
+        if (clearsTz) delete next.tz;
+        return next;
+      });
+    },
+    [],
+  );
 
   const handleSubmit = useCallback((): void => {
     if (!capabilities) return;

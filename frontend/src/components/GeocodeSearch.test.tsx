@@ -59,9 +59,61 @@ describe('GeocodeSearch (live typed client, GET /api/geocode)', () => {
     );
 
     fireEvent.click(option);
-    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559);
+    // Payload had no time_zone key → absent ≡ null
+    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559, null);
     expect(screen.getByText(/Coordinates filled from: Av\. Paulista/)).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Geocoder results' })).not.toBeInTheDocument();
+  });
+
+  it('forwards the derived time_zone (string or null) from the picked result (SPEC §7.11)', async () => {
+    fetchMock.mockResolvedValueOnce(
+      stubResponse({
+        results: [
+          {
+            formatted_address: 'Av. Paulista, São Paulo - SP, Brazil',
+            latitude: -23.5614,
+            longitude: -46.6559,
+            place_id: 'place-1',
+            types: ['street_address'],
+            time_zone: 'America/Sao_Paulo',
+          },
+        ],
+        meta: META,
+      }),
+    );
+    const onPick = vi.fn();
+    render(<GeocodeSearch onPick={onPick} />);
+
+    fireEvent.change(screen.getByLabelText('Address search (optional)'), {
+      target: { value: 'Av. Paulista' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const option = await screen.findByRole('button', { name: /Av\. Paulista/ });
+    fireEvent.click(option);
+    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559, 'America/Sao_Paulo');
+
+    fetchMock.mockResolvedValueOnce(
+      stubResponse({
+        results: [
+          {
+            formatted_address: 'Pacific Ocean',
+            latitude: 0,
+            longitude: -140,
+            place_id: 'place-2',
+            types: ['natural_feature'],
+            time_zone: null,
+          },
+        ],
+        meta: META,
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Address search (optional)'), {
+      target: { value: 'Pacific Ocean' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const ocean = await screen.findByRole('button', { name: /Pacific Ocean/ });
+    fireEvent.click(ocean);
+    expect(onPick).toHaveBeenLastCalledWith(0, -140, null);
   });
 
   it('treats an empty results array as a no-match state (manual entry still possible)', async () => {

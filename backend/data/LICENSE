@@ -144,6 +144,29 @@ Terms / licence
   provenance above.
 
 --------------------------------------------------------------------------------
+4. tzfpy / tzf-dist — offline timezone lookup data (Python runtime dependency)
+--------------------------------------------------------------------------------
+
+What it is
+  tzfpy (MIT Python package with a Rust core, tzf-rs) resolves coordinates to
+  IANA timezone names (SPEC §7.11 / Q12). Boundary polygons ship inside the
+  wheel as the tzf-dist embedded binary dataset, pinned by version in
+  `uv.lock`; the app never fetches zone data at runtime. No network lookup or
+  city database is involved.
+
+Provenance and terms / licence status
+  - Code: tzfpy, tzf-rs and tzf-dist are MIT licensed (tzfpy / tzf-rs
+    Copyright (c) 2022 ringsaturn; tzf-dist Copyright (c) 2026 Han Xiao).
+  - Bundled boundary data in tzf-dist: ODbL 1.0 (Open Database License),
+    derived from timezone-boundary-builder.
+  - Upstream NOTICE and LICENSE files ship inside the installed package
+    metadata (`tzfpy-*.dist-info/licenses/`).
+  Sources: https://github.com/ringsaturn/tzfpy,
+  https://github.com/ringsaturn/tzf-rs, https://github.com/ringsaturn/tzf-dist
+  AGPL containment review (SPEC §10.1): MIT + ODbL — no copyleft source
+  obligation on the application; not AGPL.
+
+--------------------------------------------------------------------------------
 Summary of SHA-256 pins (see SHA256SUMS)
 --------------------------------------------------------------------------------
   chiron.csv    d2cee203085e0508faeb7a81f0cdb3dc0e49baa6190047806f05ce2226201154

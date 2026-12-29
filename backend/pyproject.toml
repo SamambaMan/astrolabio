@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.5",
     "skyfield>=1.49",
+    "tzfpy>=2.2.0",
     "uvicorn>=0.30",
 ]
 

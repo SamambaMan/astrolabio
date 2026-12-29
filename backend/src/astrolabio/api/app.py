@@ -1,6 +1,6 @@
 """FastAPI adapter for Astrolabio (thin web layer over the pure core).
 
-Implements all six contract endpoints (``backend/openapi.yaml`` v0.3.x):
+Implements all six contract endpoints (``backend/openapi.yaml`` v0.4.x):
 ``/healthz``, ``/api/capabilities``, ``/api/constellations``, ``/api/chart``,
 ``/api/ingress`` and ``/api/geocode``. Calculation logic lives in the
 web-free core modules; this module only validates/parses requests, maps core
@@ -57,6 +57,7 @@ from astrolabio.api.schemas import (
     _StrictModel,
 )
 from astrolabio.api.settings import REPO_ROOT, Settings, get_settings
+from astrolabio.api.timezone import coords_to_tz
 from astrolabio.aspects import aspect_orbs_by_name
 from astrolabio.birth import InvalidTimezoneError, ResolvedBirthData, resolve_birth
 from astrolabio.boundaries import BoundaryCatalog, load_catalog
@@ -219,6 +220,15 @@ def _validated_zone(tz: str | None) -> ZoneInfo | None:
         raise InvalidTimezoneError(tz) from exc
 
 
+def _attach_time_zone(result: GeocodeResult) -> GeocodeResult:
+    """Derive ``time_zone`` from the result's own coordinates; miss/error -> None."""
+    try:
+        time_zone = coords_to_tz(result.latitude, result.longitude)
+    except Exception:
+        time_zone = None
+    return result.model_copy(update={"time_zone": time_zone})
+
+
 def _resolved_birth_schema(data: ResolvedBirthData) -> ResolvedBirth:
     return ResolvedBirth(
         datetime_local=data.datetime_local,
@@ -332,7 +342,7 @@ def create_app(
     )
     app = FastAPI(
         title="Astrolabio API",
-        version="0.3.1",
+        version="0.4.0",
         description=(
             "Astronomically accurate natal charts over the 13 real IAU "
             "ecliptic constellations (SPEC §1-§3)."
@@ -533,6 +543,7 @@ def create_app(
                 headers={"Cache-Control": "no-store"},
             )
         response.headers["Cache-Control"] = "no-store"
+        results = [_attach_time_zone(result) for result in results]
         return GeocodeResponse(results=results, meta=_meta_at(now))
 
     # ------------------------------------------------- static frontend SPA

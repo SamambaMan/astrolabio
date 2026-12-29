@@ -49,7 +49,7 @@ interface BirthInputPanelProps {
   computing: boolean;
   onChange: <K extends BirthFormField>(field: K, value: BirthFormValues[K]) => void;
   onSubmit: () => void;
-  onGeocodePick: (latitude: number, longitude: number) => void;
+  onGeocodePick: (latitude: number, longitude: number, timeZone: string | null) => void;
   /** Retries the capabilities/constellations load after a backend failure. */
   onRetryReference: () => void;
   dst: { birth: ResolvedBirth; preference: OffsetPreference } | null;

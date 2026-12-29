@@ -489,6 +489,42 @@ link just hydrates the form and triggers the existing first-load compute.
   (render with `location.hash` → fields filled → chart request fired);
   i18n parity for the new keys.
 
+### 7.11 Timezone derivation from geocoded coordinates (DECIDED Q12, 2026-12-29)
+
+**Problem (owner-reported):** users don't think in timezones — they fill the
+location and don't want to fill a second, abstract field. The geocoder already
+gives correct coordinates; the zone should come from them.
+
+- **Resolver:** backend-only `tzfpy` (MIT code, Rust core; bundled boundary
+  data **ODbL** from timezone-boundary-builder — attribution in `data/LICENSE`,
+  reviewed against AGPL containment at implementation). Pure function
+  lat/lng → IANA zone name; **no network, no API, no city database** — the
+  polygon dataset ships inside the package version (bump = lockfile upgrade).
+- **Contract (additive, minor bump):** `GET /api/geocode` result gains
+  `time_zone: string | null` (IANA name derived server-side at response time,
+  or `null` when the resolver finds no zone — e.g. open ocean). Existing
+  fields unchanged; `POST /api/chart` **unchanged** (`tz` stays required XOR
+  `utc_offset_seconds` — derivation happens at pick time, never at compute
+  time, so the chart contract keeps its unambiguous input).
+- **UI:** picking a geocode result **prefills the tz input** with the derived
+  zone — visible and user-editable, never silently applied. On `null` the
+  field is left untouched (today's manual behavior). No other form changes;
+  the tz field stays in the Provenance tab as-is (owner: no UX tuning of the
+  field itself). Manual lat/lon entry and geocoder-down paths unchanged.
+- **Share codec: untouched** (owner decision — payload v1 keeps its tz tail;
+  the codec stays pure/synchronous/offline).
+- **Accuracy caveat (documented, accepted):** lookup resolves against
+  **current** zone boundaries — a birth in a place that changed zones since
+  (e.g. Samoa 2011) resolves to the modern zone. Same limitation as Google's
+  Time Zone API; owner accepted (rules maintenance is delegated to the
+  tzfpy/IANA release cycle, never ours).
+- **Failure mode:** resolver raises or misses → `time_zone: null` → field
+  untouched → user types it. Geocoding itself never fails because of this.
+- **Tests:** resolver unit table (known coords → known zones, a border pair,
+  an ocean miss → null, resolver-exception → null); contract test for the new
+  field; frontend pick→prefill + null-leaves-field-alone tests; i18n parity
+  (any new keys, en + pt-BR); full suites green.
+
 **Non-goals for v1 UI:** transits overlay, progressions, synastry,
 printing/PDF was a non-goal until Q9 scoped it — the §7.8 print stylesheet is
 **shipped** (changelog 1.14). Accounts (Q5/§8),
@@ -525,6 +561,7 @@ zoom/pan, light theme remain non-goals.
 | **Q9** | **PDF export approach + content** (§7.8): how should chart printing/PDF work (formerly a v1 non-goal), and what does it contain? | A) print stylesheet + `window.print()` · B) client-side jsPDF + svg2pdf · C) server-side Playwright `POST /api/export/pdf` · D) Python (WeasyPrint/ReportLab) | **DECIDED: A** — browser print + `@media print` yields decent vector-quality PDF from the existing single-screen layout (print palette flip, `@page` A4, fixed repeating provenance footer, panels forced visible). Zero new deps; foundation reusable if C is ever wanted. **D rejected**: re-implements the wheel in Python → geometry drift. **Content: wheel + positions tables** (+ birth data + provenance footer; ingresses excluded). Chrome = reference renderer, owner verifies via print preview. |
 | **Q10** | **Social preview (Open Graph)** — how should shared links look? | A) static branded card (1200×630) in `frontend/public/` · B) dynamic per-chart OG images (server-rendered) · C) no image, text-only card | **DECIDED: A** — B is impossible today (charts have no shareable URLs; server-rendering the wheel repeats Q9's rejected drift path), C looks lame. The card shows the **real ChartWheel** (screenshot of the actual component — the no-drift rule applies to OG art too), composed once at 1200×630, committed as PNG + regeneration script. Static tags in `index.html` (crawlers don't run JS) → **English copy only** (crawler metadata, exempt from en/pt-BR parity tests); `og:image` = absolute prod URL. |
 | **Q11** | **Shareable chart links** — how do users share the exact chart they're looking at? | A) server-side `/<userhash>` short links (stored mapping) · B) anchor `#c=<token>` with client-side encoded payload · C) plain readable query params in the anchor | **DECIDED: B** — A rejected: requires server-side storage of birth records (violates the stateless/no-DB doctrine §10.1, GDPR-shaped liability, geocoder ToS) and "hash" implies one-way (impossible to reconstruct) — it would be a reversible encoding anyway. C rejected by owner: wants a compact opaque-looking token. **Payload v1:** bit-packed 14 bytes (mode flag, days-since-1550, minutes+seconds of day, µ-degree lat/lon int32, house-system enum, tz XOR utc-offset) + tz name as UTF-8 tail → **base64url** (`A-Za-z0-9-_`, ~40 chars) → `#c=<token>`. Anchor transport = **birth data never reaches any server log** (fragments aren't sent over HTTP; CF/gunicorn never see it). Version nibble for future migration; invalid/foreign tokens are ignored gracefully (defaults stay). |
+| **Q12** | **Timezone field confusion** — users fill location and don't want to fill a timezone too; can the zone be derived from geocoded coordinates? | A) Google Time Zone API (2nd upstream call, billed) · B) offline lat/lng→zone lookup in backend · C) UX copy only, no derivation · D) drop tz from share payload & derive client-side | **DECIDED: B + prefill** — offline `tzfpy` (MIT code / ODbL data, polygons ship in the package = zero data maintenance); geocode response gains `time_zone: string or null`; picking a result **prefills the visible, editable** tz field (never silent). D rejected by owner after review (payload v1 keeps its tz tail — codec stays offline/pure). A rejected: extra call + billing + failure mode for no accuracy gain (Google uses current boundaries too). Accuracy caveat + failure modes in §7.11. |
 
 ---
 
@@ -798,3 +835,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.19** | 2026-12-29 | **Release process decided: tag-gated prod deploys (SPEC §10.9)** — `main` pushes never deploy; version tags (`vM.M`) trigger `.github/workflows/deploy.yml` → Coolify `POST /api/v1/deploy?uuid&tag` through a Cloudflare Access-gated tunnel route (service-token headers) so LAN-only Coolify gains a CI path without binding a public port; push-to-deploy webhook retired. Credential inventory (names only) in §10.9, setup runbook + failure modes in DEPLOY.md §8. |
 | **1.20** | 2026-12-29 | **Release credentials moved to GitHub environment `AstrolabioSecrets`** (owner decision) — the workflow job now declares `environment: AstrolabioSecrets`; secrets/variables live environment-scoped (renamed from an accidentally-created environment). DEPLOY §8 step 5 updated. No code/behavior change beyond credential scope. |
 | **1.21** | 2026-12-29 | **Release pipeline corrected after first live failure (400):** v4.7.13 source verified — Coolify's deploy API has no git-ref parameter (`uuid`+`tag` mutually exclusive; `tag` = resource label), so the workflow now **PATCHes `git_branch` to the tag** (token abilities widened to Deploy+Write) then **POSTs uuid-only**; WAF widened to exactly those two requests (host-scoped, exact paths); `--fail-with-body` added so API error bodies surface (the blind spot that hid the 400 message); tag format validated `vM.M` pre-flight. DEPLOY §8 nav/paths corrected to actual v4.7.13 UI (Zero Trust → Access controls; zone → Security rules; Keys & Tokens → API Tokens; Settings → Advanced API access; policy action `Service Auth`). |
+| **1.22** | 2026-12-29 | **Q12 decided (§7.11): timezone derivation from geocoded coordinates** — users don't want to fill a timezone after filling a location (owner-reported). Backend gains offline `tzfpy` lookup (MIT code, ODbL boundary data — polygons bundled in the package, zero data maintenance); `GET /api/geocode` results gain `time_zone: string|null` (additive contract bump); picking a result **prefills the visible, editable** tz field; `POST /api/chart` and the **share codec untouched** (owner: payload v1 keeps its tz tail). Rejected: Google Time Zone API (extra billed call, same current-boundary accuracy), client-side derivation. Accuracy caveat (modern boundaries for historical births) + null-fallback documented in §7.11. |

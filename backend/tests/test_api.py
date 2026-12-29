@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,53 @@ DIGNITY_KEYS = {
     "in_exaltation",
 }
 SECTOR_KEYS = {"constellation", "start_longitude", "span_degrees"}
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _openapi_geocode_result_schema() -> dict[str, Any]:
+    """Hand-rolled read of the GeocodeResult slice of backend/openapi.yaml.
+
+    PyYAML is not a project dependency, so this extracts only the fields this
+    contract test needs (required/properties/additionalProperties/time_zone
+    type) from the indentation-structured schema block.
+    """
+    lines = (BACKEND_ROOT / "openapi.yaml").read_text(encoding="utf-8").splitlines()
+    try:
+        start = lines.index("    GeocodeResult:")
+    except ValueError as exc:  # pragma: no cover - contract block must exist
+        raise AssertionError("GeocodeResult schema missing from openapi.yaml") from exc
+    block: list[str] = []
+    for line in lines[start + 1 :]:
+        if line and not line.startswith("      "):
+            break
+        block.append(line)
+    properties: set[str] = set()
+    required: set[str] = set()
+    additional_properties: bool | None = None
+    time_zone_type: str | None = None
+    in_time_zone = False
+    for line in block:
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 6 and stripped.startswith("required:"):
+            raw = stripped.split(":", 1)[1].strip().strip("[]")
+            required = {item.strip() for item in raw.split(",") if item.strip()}
+        elif stripped == "additionalProperties: false":
+            additional_properties = False
+        elif indent == 8 and stripped.endswith(":"):
+            name = stripped[:-1].strip()
+            if name == "properties":
+                continue
+            properties.add(name)
+            in_time_zone = name == "time_zone"
+        elif in_time_zone and indent == 10 and stripped.startswith("type:"):
+            time_zone_type = stripped.split(":", 1)[1].strip()
+    return {
+        "properties": properties,
+        "required": required,
+        "additional_properties": additional_properties,
+        "time_zone_type": time_zone_type,
+    }
 
 
 def _chart_payload(
@@ -572,6 +620,7 @@ def test_geocode_endpoint_with_fake_provider(make_client: Any) -> None:
             "longitude": -46.6559,
             "place_id": "place1",
             "types": ["street_address"],
+            "time_zone": "America/Sao_Paulo",
         }
     ]
     assert seen_urls
@@ -610,6 +659,133 @@ def test_geocode_endpoint_with_fake_provider(make_client: Any) -> None:
         client.get("/api/geocode", params={"address": "Sao Paulo"}).status_code == 200
     )
     assert len(seen_urls) == before + 2
+
+
+def test_geocode_endpoint_derives_time_zone_per_result(make_client: Any) -> None:
+    def transport(url: str, timeout: float) -> bytes:
+        return (
+            b'{"status":"OK","results":['
+            b'{"formatted_address":"Sao Paulo","geometry":{"location":'
+            b'{"lat":-23.5614,"lng":-46.6559}},"place_id":"p1",'
+            b'"types":["locality"]},'
+            b'{"formatted_address":"Mid-Pacific","geometry":{"location":'
+            b'{"lat":0.0,"lng":-140.0}},"place_id":"p2",'
+            b'"types":["natural_feature"]},'
+            b'{"formatted_address":"New York","geometry":{"location":'
+            b'{"lat":40.7128,"lng":-74.006}},"place_id":"p3",'
+            b'"types":["locality"]}]}'
+        )
+
+    client = make_client(geocoder=GoogleGeocoder("FAKEKEY", transport=transport))
+    response = client.get("/api/geocode", params={"address": "mixed"})
+    assert response.status_code == 200
+    body = response.json()
+    by_place = {item["place_id"]: item for item in body["results"]}
+    assert set(by_place) == {"p1", "p2", "p3"}
+    assert by_place["p1"]["time_zone"] == "America/Sao_Paulo"
+    assert by_place["p2"]["time_zone"] is None
+    assert by_place["p3"]["time_zone"] == "America/New_York"
+    assert set(by_place["p1"]) == {
+        "formatted_address",
+        "latitude",
+        "longitude",
+        "place_id",
+        "types",
+        "time_zone",
+    }
+
+
+def test_geocode_time_zone_failure_is_null_and_never_fails_geocode(
+    make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def transport(url: str, timeout: float) -> bytes:
+        return (
+            b'{"status":"OK","results":[{"formatted_address":"Sao Paulo",'
+            b'"geometry":{"location":{"lat":-23.5614,"lng":-46.6559}},'
+            b'"place_id":"p1","types":["locality"]}]}'
+        )
+
+    def _boom(latitude: float, longitude: float) -> str | None:
+        raise RuntimeError("lookup exploded")
+
+    import sys
+
+    app_module = sys.modules["astrolabio.api.app"]
+    monkeypatch.setattr(app_module, "coords_to_tz", _boom)
+    client = make_client(geocoder=GoogleGeocoder("FAKEKEY", transport=transport))
+    response = client.get("/api/geocode", params={"address": "Sao Paulo"})
+    assert response.status_code == 200
+    results = response.json()["results"]
+    assert len(results) == 1
+    assert results[0]["time_zone"] is None
+
+
+def test_geocode_endpoint_tzfpy_absent_returns_200_with_null_zones(
+    make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def transport(url: str, timeout: float) -> bytes:
+        return (
+            b'{"status":"OK","results":['
+            b'{"formatted_address":"Sao Paulo","geometry":{"location":'
+            b'{"lat":-23.5614,"lng":-46.6559}},"place_id":"p1",'
+            b'"types":["locality"]},'
+            b'{"formatted_address":"Mid-Pacific","geometry":{"location":'
+            b'{"lat":0.0,"lng":-140.0}},"place_id":"p2",'
+            b'"types":["natural_feature"]}]}'
+        )
+
+    client = make_client(geocoder=GoogleGeocoder("FAKEKEY", transport=transport))
+    # Simulate tzfpy not being installed: its lazy import must fail contained.
+    monkeypatch.setitem(sys.modules, "tzfpy", None)
+    response = client.get("/api/geocode", params={"address": "anywhere"})
+    assert response.status_code == 200
+    assert response.headers.get("cache-control") == "no-store"
+    results = response.json()["results"]
+    assert len(results) == 2
+    for result in results:
+        assert result["time_zone"] is None
+
+
+def test_geocode_results_conform_to_openapi_v040_schema(make_client: Any) -> None:
+    schema = _openapi_geocode_result_schema()
+    assert schema["additional_properties"] is False
+    assert schema["required"] == {
+        "formatted_address",
+        "latitude",
+        "longitude",
+        "place_id",
+        "types",
+    }
+    assert "time_zone" not in schema["required"]
+    assert schema["properties"] == schema["required"] | {"time_zone"}
+    assert schema["time_zone_type"] is not None
+    assert "string" in schema["time_zone_type"]
+    assert "null" in schema["time_zone_type"]
+
+    def transport(url: str, timeout: float) -> bytes:
+        return (
+            b'{"status":"OK","results":['
+            b'{"formatted_address":"Sao Paulo","geometry":{"location":'
+            b'{"lat":-23.5614,"lng":-46.6559}},"place_id":"p1",'
+            b'"types":["locality"]},'
+            b'{"formatted_address":"Mid-Pacific","geometry":{"location":'
+            b'{"lat":0.0,"lng":-140.0}},"place_id":"p2",'
+            b'"types":["natural_feature"]}]}'
+        )
+
+    client = make_client(geocoder=GoogleGeocoder("FAKEKEY", transport=transport))
+    response = client.get("/api/geocode", params={"address": "mixed"})
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"results", "meta"}
+    [[land, ocean]] = [body["results"]]
+    for result in (land, ocean):
+        # additionalProperties: false -> exact property set, all required present.
+        assert set(result) == schema["properties"]
+        assert schema["required"] <= set(result)
+        assert result["time_zone"] is None or isinstance(result["time_zone"], str)
+    assert land["time_zone"] == "America/Sao_Paulo"
+    assert ocean["time_zone"] is None
 
 
 def test_geocode_rate_limit_and_upstream_error_unit() -> None:

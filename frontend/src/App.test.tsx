@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
-import { mockChart } from './api/mocks';
+import { mockCapabilities, mockChart } from './api/mocks';
 import type { ChartRequest } from './api/types';
 import { DEFAULT_BIRTH_FORM_VALUES } from './lib/formDefaults';
 import { browserTimeZone } from './lib/format';
@@ -960,5 +960,174 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     // The foreign/invalid hash is simply ignored — not cleared, no error
     expect(window.location.hash).toBe('#c=this-is-not-a-valid-token');
+  });
+
+  describe('timezone prefill from geocode pick (SPEC §7.11)', () => {
+    function installGeocode(result: Record<string, unknown>): void {
+      api = installApiFetch({
+        geocode: () =>
+          jsonReply({
+            results: [
+              {
+                formatted_address: 'Av. Paulista, São Paulo - SP, Brazil',
+                latitude: -23.5614,
+                longitude: -46.6559,
+                place_id: 'place-1',
+                types: ['street_address'],
+                ...result,
+              },
+            ],
+            meta: mockCapabilities().meta,
+          }),
+      });
+    }
+
+    async function searchAndPick(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+      fireEvent.change(screen.getByLabelText('Address search (optional)'), {
+        target: { value: 'Av. Paulista, Sao Paulo' },
+      });
+      await user.click(screen.getByRole('button', { name: 'Search' }));
+      const option = await screen.findByRole('button', { name: /Av\. Paulista, São Paulo/ });
+      await user.click(option);
+    }
+
+    it('prefills the visible, editable IANA tz input when time_zone is non-null', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const user = userEvent.setup();
+      await renderApp();
+      const chartCallsBefore = api.callsTo('/api/chart').length;
+
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+      await searchAndPick(user);
+
+      const tzInput = screen.getByLabelText('IANA time zone');
+      expect(tzInput).toHaveValue('America/Sao_Paulo');
+      expect(tzInput).not.toBeDisabled();
+      expect(tzInput).not.toHaveAttribute('readonly');
+      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
+      expect(screen.getByLabelText('Longitude (°)')).toHaveValue('-46.6559');
+      // Never auto-submitted: picking only prefills the form
+      expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore);
+
+      // Still user-editable after the prefill
+      fireEvent.change(tzInput, { target: { value: 'America/Fortaleza' } });
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/Fortaleza');
+    });
+
+    it('leaves the tz input untouched when time_zone is null', async () => {
+      installGeocode({ time_zone: null });
+      const user = userEvent.setup();
+      await renderApp();
+
+      await searchAndPick(user);
+
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
+    });
+
+    it('leaves the tz input untouched when time_zone is absent from the payload', async () => {
+      installGeocode({});
+      const user = userEvent.setup();
+      await renderApp();
+
+      await searchAndPick(user);
+
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
+    });
+
+    it('leaves offset mode untouched (no silent mode switch) when time_zone is non-null', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const user = userEvent.setup();
+      await renderApp();
+
+      await user.click(screen.getByLabelText('Fixed UTC offset'));
+      expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-14400');
+
+      await searchAndPick(user);
+
+      expect(screen.getByLabelText('Fixed UTC offset')).toBeChecked();
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-14400');
+      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
+      // Switching back to IANA later still shows the untouched previous zone
+      await user.click(screen.getByLabelText('IANA zone (DST-aware)'));
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+    });
+
+    it('overwrites a hydrated share-link tz on geocode pick, and sends the picked zone on submit', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const sharedValues: BirthFormValues = {
+        datetimeLocal: '2026-03-15T14:30:45',
+        tzMode: 'iana',
+        tz: 'Europe/Lisbon',
+        offsetSeconds: '0',
+        latitude: '38.7223',
+        longitude: '-9.1393',
+        houseSystem: 'campanus',
+      };
+      window.location.hash = `#c=${encodeShareToken(sharedValues) as string}`;
+      const user = userEvent.setup();
+      await renderApp();
+
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('Europe/Lisbon');
+      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('38.7223');
+      const chartCallsBefore = api.callsTo('/api/chart').length;
+
+      await searchAndPick(user);
+
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/Sao_Paulo');
+      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
+      // Hash stays put; no auto-compute on pick
+      expect(window.location.hash).toBe(`#c=${encodeShareToken(sharedValues) as string}`);
+      expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore);
+
+      // Editing remains possible and the picked zone reaches the next chart request
+      fireEvent.change(screen.getByLabelText('IANA time zone'), {
+        target: { value: 'America/Fortaleza' },
+      });
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      const lastChartCall = api.callsTo('/api/chart').at(-1);
+      expect(lastChartCall?.body).toMatchObject({
+        birth: {
+          datetime_local: '2026-03-15T14:30:45',
+          tz: 'America/Fortaleza',
+          latitude: -23.5614,
+          longitude: -46.6559,
+        },
+        house_system: 'campanus',
+      });
+    });
+
+    it('clears a submitted tz validation error on a non-null prefill, but leaves it on null', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const user = userEvent.setup();
+      await renderApp();
+
+      fireEvent.change(screen.getByLabelText('IANA time zone'), { target: { value: '' } });
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      expect(
+        await screen.findByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
+      ).toBeInTheDocument();
+
+      await searchAndPick(user);
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/Sao_Paulo');
+      expect(
+        screen.queryByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
+      ).not.toBeInTheDocument();
+
+      // Null prefill never clears an existing tz error
+      installGeocode({ time_zone: null });
+      fireEvent.change(screen.getByLabelText('IANA time zone'), { target: { value: '' } });
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      expect(
+        await screen.findByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
+      ).toBeInTheDocument();
+
+      await searchAndPick(user);
+      expect(
+        screen.getByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
+      ).toBeInTheDocument();
+    });
   });
 });

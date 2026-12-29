@@ -1,4 +1,4 @@
-"""Pydantic wire models mirroring ``backend/openapi.yaml`` v0.3.x exactly.
+"""Pydantic wire models mirroring ``backend/openapi.yaml`` v0.4.x exactly.
 
 These models ARE the HTTP wire types (fields, nullability, numeric bounds and
 required-vs-optional presence follow the contract). Core calculation models
@@ -239,6 +239,7 @@ class GeocodeResult(_StrictModel):
     longitude: GeoLongitude
     place_id: str
     types: list[str]
+    time_zone: str | None = None
 
 
 class GeocodeResponse(_StrictModel):
