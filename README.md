@@ -2,10 +2,8 @@
 
 [![CI](https://github.com/SamambaMan/astrolabio/actions/workflows/ci.yml/badge.svg)](https://github.com/SamambaMan/astrolabio/actions/workflows/ci.yml)
 [![Release](https://github.com/SamambaMan/astrolabio/actions/workflows/deploy.yml/badge.svg)](https://github.com/SamambaMan/astrolabio/actions/workflows/deploy.yml)
-[![Live](https://img.shields.io/badge/live-astrolabio.samamba.dev-2f6feb)](https://astrolabio.samamba.dev)
 
-**A natal chart tool that refuses to lie about the sky.** →
-**[astrolabio.samamba.dev](https://astrolabio.samamba.dev)**
+**A natal chart tool that refuses to lie about the sky.**
 
 Mainstream astrology software draws you 12 tidy 30° slices of zodiac and calls
 it a day. The real sky never got the memo. Astrolabio computes your chart from
