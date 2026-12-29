@@ -568,14 +568,26 @@ def create_app(
             if normalised:
                 candidate = (resolved_dist / normalised).resolve()
                 try:
-                    candidate.relative_to(resolved_dist)
+                    relative = candidate.relative_to(resolved_dist)
                 except ValueError:
                     raise HTTPException(status_code=404) from None
                 if candidate.is_file():
-                    return FileResponse(candidate)
+                    # Vite emits content-hashed bundles under assets/; those
+                    # can be cached forever. Other static files revalidate.
+                    if relative.parts and relative.parts[0] == "assets":
+                        headers = {
+                            "Cache-Control": ("public, max-age=31536000, immutable")
+                        }
+                    else:
+                        headers = {"Cache-Control": "no-cache"}
+                    return FileResponse(candidate, headers=headers)
+                # A missing path that looks like a file (has an extension) must
+                # 404 rather than falling back to index.html with HTTP 200.
+                if "." in normalised.rsplit("/", 1)[-1]:
+                    raise HTTPException(status_code=404)
             index_file = resolved_dist / "index.html"
             if index_file.is_file():
-                return FileResponse(index_file)
+                return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
             raise HTTPException(status_code=404)
 
     return app

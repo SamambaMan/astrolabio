@@ -844,7 +844,84 @@ def test_static_frontend_serving_does_not_shadow_api(
     unknown_api = client.get("/api/does-not-exist")
     assert unknown_api.status_code == 404
     missing_asset = client.get("/assets/missing.js")
-    assert missing_asset.status_code == 200  # SPA fallback for non-file route
+    assert missing_asset.status_code == 404
+
+
+def test_static_frontend_cache_headers_and_missing_files(
+    tmp_path: Path, make_client: Any
+) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>SPA</body></html>")
+    (dist / "assets" / "index-abc123.js").write_text("console.log('astrolabio');")
+    (dist / "favicon.svg").write_text("<svg></svg>")
+    client = make_client(frontend_dist=dist)
+
+    # index.html must revalidate so stale HTML does not survive deploys.
+    for index_path in ("/", "/index.html"):
+        index = client.get(index_path)
+        assert index.status_code == 200
+        assert "SPA" in index.text
+        assert index.headers["cache-control"] == "no-cache"
+
+    # Content-hashed Vite bundles under assets/ are immutable.
+    asset = client.get("/assets/index-abc123.js")
+    assert asset.status_code == 200
+    assert "astrolabio" in asset.text
+    assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+    # Non-hashed static files revalidate.
+    favicon = client.get("/favicon.svg")
+    assert favicon.status_code == 200
+    assert favicon.headers["cache-control"] == "no-cache"
+
+    # Missing file-extension paths 404, never index.html with HTTP 200.
+    for missing in (
+        "/assets/anything.js",
+        "/assets/index-STALE.css",
+        "/foo.css",
+    ):
+        response = client.get(missing)
+        assert response.status_code == 404
+        assert "SPA" not in response.text
+
+    # Extensionless routes keep the SPA fallback.
+    route = client.get("/some/route")
+    assert route.status_code == 200
+    assert "SPA" in route.text
+
+
+def test_static_frontend_traversal_never_escapes_dist(
+    tmp_path: Path, make_client: Any
+) -> None:
+    secret_txt = tmp_path / "secret.txt"
+    secret_txt.write_text("TOP-SECRET-OUTSIDE-DIST")
+    secret_no_ext = tmp_path / "secret"
+    secret_no_ext.write_text("TOP-SECRET-OUTSIDE-DIST")
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>SPA</body></html>")
+    (dist / "assets" / "app.js").write_text("console.log('astrolabio');")
+    client = make_client(frontend_dist=dist)
+
+    for attempt in (
+        "/assets/%2e%2e/%2e%2e/etc/passwd",
+        "/assets/..%2f..%2fetc%2fpasswd",
+        "/assets/%2e%2e/secret.txt",
+        "/assets/%2e%2e/%2e%2e/secret",
+    ):
+        response = client.get(attempt)
+        assert attempt  # keep attempt visible on failure
+        assert response.status_code == 404
+        assert "TOP-SECRET" not in response.text
+        assert "root:" not in response.text
+
+    # TestClient/httpx collapses raw dot segments before the request reaches
+    # the app (turning this into an extensionless SPA route); assert it never
+    # leaks an outside file either way.
+    raw = client.get("/assets/../../etc/passwd")
+    assert raw.status_code in (200, 404)
+    assert "root:" not in raw.text
 
 
 def test_settings_reads_env_and_ignores_blank_key(
