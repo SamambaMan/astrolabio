@@ -79,6 +79,12 @@ export default function App() {
     return decodeShareHash(window.location.hash) ?? DEFAULT_BIRTH_FORM_VALUES;
   });
   const [errors, setErrors] = useState<BirthFormErrors>({});
+  // IANA zone derived from a geocode pick (SPEC §7.11, amended 2026-12-29).
+  // Non-null → the panel shows a read-only badge in place of the tz input (no
+  // override affordance). Cleared by a pick without a zone, by any manual
+  // latitude/longitude edit, and by picks made in offset mode. Share hydration
+  // and manual entry start with null → the input is shown.
+  const [derivedTz, setDerivedTz] = useState<string | null>(null);
   const [computing, setComputing] = useState(false);
   const [chart, setChart] = useState<ChartResponse | null>(null);
   const [chartFailure, setChartFailure] = useState<UiFailure | null>(null);
@@ -263,6 +269,11 @@ export default function App() {
   const handleFieldChange = useCallback(
     <K extends BirthFormField>(field: K, value: BirthFormValues[K]): void => {
       setValues((previous) => ({ ...previous, [field]: value }));
+      // Editing coordinates by hand breaks the "zone derived from this pick"
+      // invariant → the badge reverts to the editable input (SPEC §7.11).
+      if (field === 'latitude' || field === 'longitude') {
+        setDerivedTz(null);
+      }
       setErrors((previous) => {
         const next = { ...previous };
         let changed = false;
@@ -288,34 +299,38 @@ export default function App() {
 
   const handleGeocodePick = useCallback(
     (latitude: number, longitude: number, timeZone: string | null): void => {
-      // Picking a result fills coords; a non-null derived IANA zone (SPEC §7.11)
-      // prefills the visible, editable tz input — only in IANA mode. Offset mode
-      // is left untouched (no silent mode switch). Null/absent → untouched.
+      // Picking a result fills coords. In IANA mode a non-empty derived zone
+      // (SPEC §7.11, amended 2026-12-29) is stored in form state AND sets
+      // derivedTz so the panel hides the tz input behind a read-only badge.
+      // Null/absent/empty clears derivedTz → the editable input shows again.
+      // Offset mode has no derived-zone badge: the user chose a manual offset,
+      // so the offset input stays visible and only the coordinates are filled
+      // (no silent mode switch, previous tz/derived state is cleared).
+      const zone = typeof timeZone === 'string' && timeZone.trim() !== '' ? timeZone.trim() : null;
+      const useDerivedZone = zone !== null && values.tzMode === 'iana';
       setValues((previous) => ({
         ...previous,
         latitude: String(latitude),
         longitude: String(longitude),
-        ...(timeZone !== null && timeZone !== '' && previous.tzMode === 'iana'
-          ? { tz: timeZone }
-          : {}),
+        ...(useDerivedZone ? { tz: zone } : {}),
       }));
+      setDerivedTz(useDerivedZone ? zone : null);
       setErrors((previous) => {
-        const clearsTz = timeZone !== null && timeZone !== '';
         if (
           previous.latitude === undefined &&
           previous.longitude === undefined &&
-          (!clearsTz || previous.tz === undefined)
+          (!useDerivedZone || previous.tz === undefined)
         ) {
           return previous;
         }
         const next = { ...previous };
         delete next.latitude;
         delete next.longitude;
-        if (clearsTz) delete next.tz;
+        if (useDerivedZone) delete next.tz;
         return next;
       });
     },
-    [],
+    [values.tzMode],
   );
 
   const handleSubmit = useCallback((): void => {
@@ -446,6 +461,7 @@ export default function App() {
           <BirthInputPanel
             values={values}
             errors={errors}
+            derivedTz={derivedTz}
             capabilities={capabilities}
             capabilitiesFailed={capabilitiesFailed}
             computing={computing}

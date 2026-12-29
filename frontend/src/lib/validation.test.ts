@@ -120,6 +120,22 @@ describe('validateBirthForm → ChartRequest', () => {
     ).toEqual({});
   });
 
+  it('passes a hidden geocode-derived IANA zone through validation with no error (SPEC §7.11)', () => {
+    const derived = validateBirthForm(
+      form({
+        tz: 'America/Sao_Paulo',
+        latitude: '-23.5614',
+        longitude: '-46.6559',
+      }),
+      LIMITS,
+    );
+    expect(derived.errors).toEqual({});
+    expect(derived.request?.birth.tz).toBe('America/Sao_Paulo');
+    expect(derived.request?.birth.utc_offset_seconds).toBeUndefined();
+    expect(derived.request?.birth.latitude).toBe(-23.5614);
+    expect(derived.request?.birth.longitude).toBe(-46.6559);
+  });
+
   it('validates latitude and longitude ranges', () => {
     expect(validateBirthForm(form({ latitude: '' }), LIMITS).errors.latitude).toBe(
       'input.errors.latitudeRequired',

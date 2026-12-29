@@ -38,6 +38,8 @@
     "tzLabel": "IANA time zone",
     "tzPlaceholder": "e.g. America/Sao_Paulo",
     "tzHint": "Zone rules (including historical DST) come from the IANA database.",
+    "derivedTimezone": "Time zone derived from location: {{zone}}",
+    "derivedTimezoneHint": "Derived from the selected location.",
     "offsetLabel": "UTC offset (seconds)",
     "offsetHint": "Fixed offset in seconds, e.g. −11028 for a historical local mean time (−3:03:48).",
     "latLabel": "Latitude (°)",

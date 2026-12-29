@@ -962,7 +962,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(window.location.hash).toBe('#c=this-is-not-a-valid-token');
   });
 
-  describe('timezone prefill from geocode pick (SPEC §7.11)', () => {
+  describe('timezone derivation from geocode pick (SPEC §7.11, amended 2026-12-29)', () => {
     function installGeocode(result: Record<string, unknown>): void {
       api = installApiFetch({
         geocode: () =>
@@ -991,7 +991,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       await user.click(option);
     }
 
-    it('prefills the visible, editable IANA tz input when time_zone is non-null', async () => {
+    it('replaces the tz input with a read-only badge on a pick with a zone (no override affordance)', async () => {
       installGeocode({ time_zone: 'America/Sao_Paulo' });
       const user = userEvent.setup();
       await renderApp();
@@ -1000,43 +1000,151 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
       await searchAndPick(user);
 
-      const tzInput = screen.getByLabelText('IANA time zone');
-      expect(tzInput).toHaveValue('America/Sao_Paulo');
-      expect(tzInput).not.toBeDisabled();
-      expect(tzInput).not.toHaveAttribute('readonly');
+      // Badge replaces the input in the same slot, with an accessible name.
+      const badge = screen.getByTestId('derived-timezone-badge');
+      expect(badge).toHaveTextContent('America/Sao_Paulo');
+      expect(badge).toHaveAccessibleName('Time zone derived from location: America/Sao_Paulo');
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
       expect(screen.getByLabelText('Longitude (°)')).toHaveValue('-46.6559');
-      // Never auto-submitted: picking only prefills the form
+      // Never auto-submitted: picking only fills the form.
       expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore);
 
-      // Still user-editable after the prefill
-      fireEvent.change(tzInput, { target: { value: 'America/Fortaleza' } });
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/Fortaleza');
+      // No override affordance anywhere: the badge is static text, not a
+      // control, and its tz block contains no input/button/link/select/menu.
+      expect(badge.tagName).toBe('P');
+      expect(badge).not.toHaveAttribute('tabindex');
+      expect(badge).not.toHaveAttribute('contenteditable');
+      const badgeBlock = badge.parentElement as HTMLElement;
+      expect(within(badgeBlock).queryByRole('textbox')).not.toBeInTheDocument();
+      expect(within(badgeBlock).queryByRole('button')).not.toBeInTheDocument();
+      expect(within(badgeBlock).queryByRole('link')).not.toBeInTheDocument();
+      expect(within(badgeBlock).queryByRole('combobox')).not.toBeInTheDocument();
+      expect(within(badgeBlock).queryByRole('menu')).not.toBeInTheDocument();
+      expect(badgeBlock.querySelectorAll('input, button, a, select, textarea')).toHaveLength(0);
+      expect(
+        screen.queryByRole('button', { name: /zone|adjust|override|edit/i }),
+      ).not.toBeInTheDocument();
+      // No datalist of zone overrides remains mounted in the input panel.
+      expect(document.getElementById('tz-suggestions')).not.toBeInTheDocument();
+
+      // The hidden derived value still validates and reaches the chart request.
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      const lastChartCall = api.callsTo('/api/chart').at(-1);
+      expect(lastChartCall?.body).toMatchObject({
+        birth: { tz: 'America/Sao_Paulo', latitude: -23.5614, longitude: -46.6559 },
+      });
     });
 
-    it('leaves the tz input untouched when time_zone is null', async () => {
+    it('shows the derived zone in the Provenance tab while badged', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const user = userEvent.setup();
+      await renderApp();
+
+      await searchAndPick(user);
+      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      await user.click(screen.getByRole('tab', { name: 'Provenance' }));
+
+      // Provenance displays the same form state: the derived tz reached /api/chart
+      // and is reflected in the resolved-birth Zone row.
+      expect(api.callsTo('/api/chart').at(-1)?.body).toMatchObject({
+        birth: { tz: 'America/Sao_Paulo' },
+      });
+      const zoneRow = screen.getByText('Zone').closest('div');
+      expect(zoneRow).toHaveTextContent('America/Sao_Paulo');
+      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
+    });
+
+    it('shows the editable tz input when time_zone is null', async () => {
       installGeocode({ time_zone: null });
       const user = userEvent.setup();
       await renderApp();
 
       await searchAndPick(user);
 
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
       expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
     });
 
-    it('leaves the tz input untouched when time_zone is absent from the payload', async () => {
+    it('shows the editable tz input when time_zone is absent from the payload', async () => {
       installGeocode({});
       const user = userEvent.setup();
       await renderApp();
 
       await searchAndPick(user);
 
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
       expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
     });
 
-    it('leaves offset mode untouched (no silent mode switch) when time_zone is non-null', async () => {
+    it('shows the editable tz input when time_zone is an empty string', async () => {
+      installGeocode({ time_zone: '' });
+      const user = userEvent.setup();
+      await renderApp();
+
+      await searchAndPick(user);
+
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+    });
+
+    it('reverts the badge to the editable input when coordinates are edited by hand after a pick', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const user = userEvent.setup();
+      await renderApp();
+
+      await searchAndPick(user);
+      expect(screen.getByTestId('derived-timezone-badge')).toBeInTheDocument();
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+
+      // Manual latitude edit → stale badge would lie, so the input returns.
+      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      const tzInput = screen.getByLabelText('IANA time zone');
+      expect(tzInput).toHaveValue('America/Sao_Paulo');
+      expect(tzInput).not.toBeDisabled();
+
+      // Another pick re-badges; a manual longitude edit reverts again.
+      await searchAndPick(user);
+      expect(screen.getByTestId('derived-timezone-badge')).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '-46.6' } });
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      const restored = screen.getByLabelText('IANA time zone');
+      expect(restored).toHaveValue('America/Sao_Paulo');
+
+      // The now-editable field can be changed and is used on submit.
+      fireEvent.change(restored, { target: { value: 'America/Fortaleza' } });
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      const lastChartCall = api.callsTo('/api/chart').at(-1);
+      expect(lastChartCall?.body).toMatchObject({
+        birth: { tz: 'America/Fortaleza', latitude: -23.5614, longitude: -46.6 },
+      });
+    });
+
+    it('keeps the editable tz input on manual coordinate entry (no pick state)', async () => {
+      const user = userEvent.setup();
+      await renderApp();
+
+      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '10' } });
+      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '20' } });
+
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      const tzInput = screen.getByLabelText('IANA time zone');
+      expect(tzInput).toHaveValue('America/New_York');
+      fireEvent.change(tzInput, { target: { value: 'UTC' } });
+      expect(tzInput).toHaveValue('UTC');
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      expect(api.callsTo('/api/chart').at(-1)?.body).toMatchObject({
+        birth: { tz: 'UTC', latitude: 10, longitude: 20 },
+      });
+    });
+
+    it('keeps the offset input shown in offset mode and shows no derived badge', async () => {
       installGeocode({ time_zone: 'America/Sao_Paulo' });
       const user = userEvent.setup();
       await renderApp();
@@ -1048,14 +1156,33 @@ describe('App (single screen, SPEC §7, live data path)', () => {
 
       expect(screen.getByLabelText('Fixed UTC offset')).toBeChecked();
       expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
       expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-14400');
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
       // Switching back to IANA later still shows the untouched previous zone
       await user.click(screen.getByLabelText('IANA zone (DST-aware)'));
       expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
     });
 
-    it('overwrites a hydrated share-link tz on geocode pick, and sends the picked zone on submit', async () => {
+    it('hides an IANA-mode badge while offset mode is active and restores it on return', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const user = userEvent.setup();
+      await renderApp();
+
+      await searchAndPick(user);
+      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
+
+      await user.click(screen.getByLabelText('Fixed UTC offset'));
+      expect(screen.getByLabelText('UTC offset (seconds)')).toBeInTheDocument();
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+
+      await user.click(screen.getByLabelText('IANA zone (DST-aware)'));
+      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+    });
+
+    it('shows the editable input after share hydration, and a pick replaces it with a badge', async () => {
       installGeocode({ time_zone: 'America/Sao_Paulo' });
       const sharedValues: BirthFormValues = {
         datetimeLocal: '2026-03-15T14:30:45',
@@ -1070,28 +1197,27 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       const user = userEvent.setup();
       await renderApp();
 
+      // Share hydration fills raw coords → no pick state → input shown.
       expect(screen.getByLabelText('IANA time zone')).toHaveValue('Europe/Lisbon');
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('38.7223');
       const chartCallsBefore = api.callsTo('/api/chart').length;
 
       await searchAndPick(user);
 
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/Sao_Paulo');
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
       // Hash stays put; no auto-compute on pick
       expect(window.location.hash).toBe(`#c=${encodeShareToken(sharedValues) as string}`);
       expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore);
 
-      // Editing remains possible and the picked zone reaches the next chart request
-      fireEvent.change(screen.getByLabelText('IANA time zone'), {
-        target: { value: 'America/Fortaleza' },
-      });
+      // The picked zone reaches the next chart request from hidden form state.
       await user.click(screen.getByRole('button', { name: 'Compute chart' }));
       const lastChartCall = api.callsTo('/api/chart').at(-1);
       expect(lastChartCall?.body).toMatchObject({
         birth: {
           datetime_local: '2026-03-15T14:30:45',
-          tz: 'America/Fortaleza',
+          tz: 'America/Sao_Paulo',
           latitude: -23.5614,
           longitude: -46.6559,
         },
@@ -1099,7 +1225,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       });
     });
 
-    it('clears a submitted tz validation error on a non-null prefill, but leaves it on null', async () => {
+    it('clears a submitted tz error when a pick badges (no hidden error blocks submit), but leaves it on null', async () => {
       installGeocode({ time_zone: 'America/Sao_Paulo' });
       const user = userEvent.setup();
       await renderApp();
@@ -1111,20 +1237,31 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       ).toBeInTheDocument();
 
       await searchAndPick(user);
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/Sao_Paulo');
+      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
+      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
       expect(
         screen.queryByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
       ).not.toBeInTheDocument();
 
-      // Null prefill never clears an existing tz error
-      installGeocode({ time_zone: null });
+      // Submit succeeds with the hidden derived value — no invisible error state.
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      expect(api.callsTo('/api/chart').at(-1)?.body).toMatchObject({
+        birth: { tz: 'America/Sao_Paulo' },
+      });
+
+      // Revert to the input, produce a tz error again, then pick with null:
+      // the field stays visible and the error is not cleared.
+      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
       fireEvent.change(screen.getByLabelText('IANA time zone'), { target: { value: '' } });
       await user.click(screen.getByRole('button', { name: 'Compute chart' }));
       expect(
         await screen.findByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
       ).toBeInTheDocument();
 
+      installGeocode({ time_zone: null });
       await searchAndPick(user);
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      expect(screen.getByLabelText('IANA time zone')).toHaveValue('');
       expect(
         screen.getByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
       ).toBeInTheDocument();

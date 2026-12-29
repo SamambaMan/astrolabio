@@ -44,6 +44,12 @@ type ShareStatus = 'idle' | 'shared' | 'copied' | 'manual';
 interface BirthInputPanelProps {
   values: BirthFormValues;
   errors: BirthFormErrors;
+  /**
+   * Derived IANA zone from a geocode pick (SPEC §7.11, amended 2026-12-29).
+   * Non-null in IANA mode replaces the editable tz input with a read-only
+   * badge (no override affordance anywhere); null shows the input.
+   */
+  derivedTz: string | null;
   capabilities: CapabilitiesResponse | null;
   capabilitiesFailed: boolean;
   computing: boolean;
@@ -60,6 +66,7 @@ interface BirthInputPanelProps {
 export function BirthInputPanel({
   values,
   errors,
+  derivedTz,
   capabilities,
   capabilitiesFailed,
   computing,
@@ -261,33 +268,50 @@ export function BirthInputPanel({
         </fieldset>
 
         {values.tzMode === 'iana' ? (
-          <div className="space-y-1">
-            <label htmlFor={id('tz')} className={labelClass}>
-              {t('input.tzLabel')}
-            </label>
-            <input
-              id={id('tz')}
-              type="text"
-              list="tz-suggestions"
-              autoComplete="off"
-              spellCheck={false}
-              value={values.tz}
-              onChange={(event) => onChange('tz', event.target.value)}
-              placeholder={t('input.tzPlaceholder')}
-              aria-invalid={Boolean(errors.tz)}
-              aria-describedby={describedBy('tz', [hintId('tz')])}
-              className={fieldClass('tz')}
-            />
-            <datalist id="tz-suggestions">
-              {TZ_SUGGESTIONS.map((zone) => (
-                <option key={zone} value={zone} />
-              ))}
-            </datalist>
-            <p id={hintId('tz')} className={hintClass}>
-              {t('input.tzHint')}
-            </p>
-            {renderError('tz')}
-          </div>
+          derivedTz !== null ? (
+            // Geocode-derived zone (SPEC §7.11, amended 2026-12-29): read-only
+            // badge in the tz slot — deliberately NO edit/override affordance.
+            <div className="space-y-1">
+              <p className={labelClass}>{t('input.tzLabel')}</p>
+              <p
+                data-testid="derived-timezone-badge"
+                role="note"
+                aria-label={t('input.derivedTimezone', { zone: derivedTz })}
+                className="w-full rounded-lg border border-night-700 bg-night-900/80 px-3 py-2 font-mono text-sm text-night-100"
+              >
+                {derivedTz}
+              </p>
+              <p className={hintClass}>{t('input.derivedTimezoneHint')}</p>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <label htmlFor={id('tz')} className={labelClass}>
+                {t('input.tzLabel')}
+              </label>
+              <input
+                id={id('tz')}
+                type="text"
+                list="tz-suggestions"
+                autoComplete="off"
+                spellCheck={false}
+                value={values.tz}
+                onChange={(event) => onChange('tz', event.target.value)}
+                placeholder={t('input.tzPlaceholder')}
+                aria-invalid={Boolean(errors.tz)}
+                aria-describedby={describedBy('tz', [hintId('tz')])}
+                className={fieldClass('tz')}
+              />
+              <datalist id="tz-suggestions">
+                {TZ_SUGGESTIONS.map((zone) => (
+                  <option key={zone} value={zone} />
+                ))}
+              </datalist>
+              <p id={hintId('tz')} className={hintClass}>
+                {t('input.tzHint')}
+              </p>
+              {renderError('tz')}
+            </div>
+          )
         ) : (
           <div className="space-y-1">
             <label htmlFor={id('offsetSeconds')} className={labelClass}>

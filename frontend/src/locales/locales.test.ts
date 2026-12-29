@@ -167,4 +167,20 @@ describe('locale files (en source, pt-BR parity)', () => {
       'Qualquer pessoa com este link pode ver estes dados de nascimento.',
     );
   });
+
+  it('provide the derived-timezone badge keys in both languages (SPEC §7.11, 1.23)', () => {
+    const badgeKeys = ['input.derivedTimezone', 'input.derivedTimezoneHint'];
+    for (const key of badgeKeys) {
+      expect(enFlat[key], `en:${key}`).toBeTruthy();
+      expect(ptFlat[key], `pt-BR:${key}`).toBeTruthy();
+    }
+    expect(placeholders(enFlat['input.derivedTimezone'] ?? '')).toEqual(['zone']);
+    expect(placeholders(ptFlat['input.derivedTimezone'] ?? '')).toEqual(['zone']);
+    expect(i18n.getFixedT('en')('input.derivedTimezone', { zone: 'America/Sao_Paulo' })).toBe(
+      'Time zone derived from location: America/Sao_Paulo',
+    );
+    expect(i18n.getFixedT('pt-BR')('input.derivedTimezone', { zone: 'America/Sao_Paulo' })).toBe(
+      'Fuso horário derivado da localização: America/Sao_Paulo',
+    );
+  });
 });

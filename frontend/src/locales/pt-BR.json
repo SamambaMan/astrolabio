@@ -38,6 +38,8 @@
     "tzLabel": "Fuso horário IANA",
     "tzPlaceholder": "ex.: America/Sao_Paulo",
     "tzHint": "As regras de fuso (incluindo horário de verão histórico) vêm da base IANA.",
+    "derivedTimezone": "Fuso horário derivado da localização: {{zone}}",
+    "derivedTimezoneHint": "Derivado da localização selecionada.",
     "offsetLabel": "Deslocamento UTC (segundos)",
     "offsetHint": "Deslocamento fixo em segundos, ex.: −11028 para uma hora média local histórica (−3:03:48).",
     "latLabel": "Latitude (°)",

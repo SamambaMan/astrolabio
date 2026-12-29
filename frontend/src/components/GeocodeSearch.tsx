@@ -12,8 +12,9 @@ interface GeocodeSearchProps {
   /**
    * Fills latitude/longitude in the birth form (manual entry always stays
    * possible). `timeZone` is the backend-derived IANA zone from the geocode
-   * result (SPEC §7.11), or null when absent/unresolved — the form only
-   * prefills its visible, editable tz input on a non-null value.
+   * result (SPEC §7.11), or null when absent/unresolved — the form hides the
+   * tz input behind a read-only badge on a non-null value, and shows the
+   * editable input when there is no derived zone.
    */
   onPick: (latitude: number, longitude: number, timeZone: string | null) => void;
 }
@@ -77,7 +78,7 @@ export function GeocodeSearch({ onPick }: GeocodeSearchProps) {
 
   const pick = (result: GeocodeResult): void => {
     // Absent ≡ null (schema tolerates absence; contract has the key optional
-    // and nullable — treat both as "no zone": leave the tz field untouched).
+    // and nullable — treat both as "no zone": the tz input stays visible).
     onPick(result.latitude, result.longitude, result.time_zone ?? null);
     setSelectedAddress(result.formatted_address);
     setResults([]);
