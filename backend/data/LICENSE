@@ -1,0 +1,151 @@
+Astrolabio — vendored data provenance, citations and terms
+===========================================================
+
+Retrieval / verification date: 2026-12-29 (UTC)
+Integrity: every dataset in this directory is pinned by SHA-256 in
+`SHA256SUMS` (same directory). `scripts/fetch_data.py --verify` re-checks the
+pins offline, and every container image runs that check at build time
+(SPEC §10.6).
+
+Runtime rule (SPEC §5, §10.1, §10.6): all datasets are vendored or baked into
+the image at build time. The running application NEVER fetches data from the
+network. `scripts/fetch_data.py` is the only network-touching data tool; it is
+run manually, in CI, or during the image build — never by the app.
+
+--------------------------------------------------------------------------------
+1. constbnd.dat — IAU 1930 (Delporte) constellation boundaries, B1875 rendition
+--------------------------------------------------------------------------------
+
+What it is
+  The official 88 IAU constellations as boundary line segments in the B1875.0
+  equatorial frame (rectilinear in RA/Dec), including the documented
+  Serpens/Ophiuchus border correction and sub-milliarcsecond digits. 89
+  polygons (Serpens is two), with "opposite constellation" labels per segment.
+
+Provenance of the vendored file
+  Source (fetched by scripts/fetch_data.py):
+    https://raw.githubusercontent.com/Bill-Gray/constbnd/master/constbnd.dat
+  Repository: https://github.com/Bill-Gray/constbnd (master branch)
+  Documentation: `constbnd.txt` in the same repository (history, format,
+    classification algorithm, differences from the original data).
+  The vendored file is byte-identical to the upstream file at retrieval
+  (SHA-256 409a1496dfc6b3ef2a407bcfebb98f573a5d3f750aaa4d48508b842a9913be30).
+
+Underlying data
+  The constellation boundaries were defined by the International Astronomical
+  Union in 1930 (E. Delporte, "Délimitation scientifique des constellations",
+  IAU). The original boundary table was distributed by NSSDC ("114 Selected
+  Astronomical Catalogs" CD-ROM) and is catalogued by CDS as VizieR VI/49
+  (both B1875.0 and J2000.0 renditions). Bill Gray's transcription derives
+  from that data, fixes the original Serpens/Ophiuchus mismatch, and adds
+  closing points and opposite-side labels.
+
+Terms / licence status (checked 2026-12-29)
+  - The 1930 boundary definitions are IAU factual data; facts are not
+    copyrightable (public domain).
+  - The Bill-Gray/constbnd repository has NO license file (LICENSE and
+    LICENSE.md return HTTP 404; the GitHub repository metadata reports
+    `"license": null` as of 2026-12-29). No formal license is attached to
+    the transcription. We cite the author and repository and treat it as a
+    factual restatement of the public-domain IAU boundary data.
+  - VizieR/CDS citation terms: CDS General Terms and Conditions of Use
+    (https://cds.unistra.fr/legals/, last updated 2026-01-07) state that
+    datasets containing only public information are distributed under an
+    Open Licence / ODbL / CC-BY, that each dataset's specific licence
+    applies, and that datasets must be cited with their DOI if available and
+    with the supplying CDS service (at least "CDS/VizieR"). Note: on
+    2026-12-29 the CDS catalog endpoints for VI/49 returned HTTP 404 from
+    this retrieval environment, so the VizieR ReadMe could not be re-fetched
+    for this note; the file was verified byte-for-byte against Bill Gray's
+    upstream transcription instead.
+
+Citation
+  IAU 1930 constellation boundaries (E. Delporte); VizieR catalogue VI/49
+  (CDS/VizieR); transcription by Bill Gray, github.com/Bill-Gray/constbnd.
+
+--------------------------------------------------------------------------------
+2. de440.bsp — JPL planetary and lunar ephemeris DE440
+--------------------------------------------------------------------------------
+
+What it is
+  JPL DE440 binary SPK kernel (119,799,808 bytes; server Last-Modified
+  2020-12-21). Covers 1549-12-31 00:00 to 2650-01-25 00:00 UTC
+  (JD 2287184.50 – 2688976.50) and includes the Sun, Moon, and planetary
+  barycenters/planets (Mercury–Pluto). Integrated 25 June 2020.
+
+Retrieval
+  Source (fetched by scripts/fetch_data.py; NOT committed to git):
+    https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440.bsp
+  Technical comments:
+    https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de440_tech-comments.txt
+  Pinned SHA-256: a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5
+
+Citation
+  R. S. Park, W. M. Folkner, J. G. Williams, D. H. Boggs, "The JPL Planetary
+  and Lunar Ephemerides DE440 and DE441", The Astronomical Journal 161, 105
+  (2021), DOI: 10.3847/1538-3881/abd414.
+  R. S. Park, W. M. Folkner, "Planetary Ephemeris DE440 for Mars2020",
+  JPL Interoffice Memorandum 392R-20-002, July 2020.
+  Data provider: NASA/JPL Solar System Dynamics Group; distributed by NAIF.
+
+Terms / licence
+  NASA/NAIF "Rules Regarding Use of SPICE"
+  (https://naif.jpl.nasa.gov/naif/rules.html, read 2026-12-29):
+  - Kernels placed on the NAIF server may be downloaded and used by anyone.
+  - Redistribution of NAIF kernels is permitted as long as they have not been
+    modified. Astrolabio redistributes the kernel unmodified and verifies it
+    against the SHA-256 pin at build time.
+  - Commercial use is allowed; no fees or licensing are required.
+  - Acknowledgement of the use of NASA's SPICE system / NAIF is encouraged.
+  - Data/software are provided "as-is" without warranty (Caltech/JPL/NASA
+    disclaimer in the NAIF rules).
+  Suggested credit: C. H. Acton, "Ancillary Data Services of NASA's Navigation
+  and Ancillary Information Facility", Planetary and Space Science 44(1),
+  65–70 (1996), DOI: 10.1016/0032-0633(95)00107-7; NASA/JPL NAIF.
+
+--------------------------------------------------------------------------------
+3. chiron.csv — Chiron geocentric apparent ecliptic of date table
+--------------------------------------------------------------------------------
+
+What it is
+  Monthly table of Chiron's geocentric apparent ecliptic longitude and
+  latitude of date, 1600-01-01 00:00 UTC through 2500-12-31 00:00 UTC
+  (exact table instants; never extrapolated — outside this span the API
+  reports Chiron unavailable).
+  File header columns: jd_utc (true Julian Day at 0h UTC), lambda_deg,
+  beta_deg.
+
+Provenance / exact Horizons query
+  Generated 2026-12-29 by scripts/fetch_data.py from the JPL Horizons API
+  (https://ssd.jpl.nasa.gov/api/horizons.api):
+    EPHEM_TYPE='OBSERVER', COMMAND='Chiron', CENTER='500@399' (geocentric),
+    QUANTITIES='31' (ObsEcLon/ObsEcLat: apparent ecliptic longitude/latitude
+    of date), CSV_FORMAT='YES', OBJ_DATA='NO', MAKE_EPHEM='YES'
+    main query: START_TIME='1600-01-01', STOP_TIME='2500-12-01',
+                STEP_SIZE='1 mo'
+    tail query: START_TIME='2500-12-30', STOP_TIME='2500-12-31',
+                STEP_SIZE='1 d' (selecting the 2500-12-31 00:00 UTC row;
+                Horizons rejects START_TIME == STOP_TIME)
+  Solution: JPL#171 (DE441 + SB441-N16); data arc 1599-12-10 → 2500-12-31.
+  These exact parameters are also recorded in the file's header comment.
+
+Citation
+  Solar System Dynamics Group, Horizons On-Line Ephemeris System, Jet
+  Propulsion Laboratory, https://ssd.jpl.nasa.gov/horizons/ (API
+  documentation v1.3, 2025 June: https://ssd-api.jpl.nasa.gov/doc/horizons.html).
+
+Terms / licence
+  JPL Horizons is a public NASA/JPL service (Solar System Dynamics Group,
+  JPL/Caltech under contract to NASA). The Horizons API requires no account
+  or key and places no use restriction on retrieved ephemerides; NASA/JPL
+  request citation of the Horizons system when its data are used. Data are
+  provided on a best-effort, no-warranty basis. We derived this small table
+  (a factual extraction of Horizons output) and vendor it with the full query
+  provenance above.
+
+--------------------------------------------------------------------------------
+Summary of SHA-256 pins (see SHA256SUMS)
+--------------------------------------------------------------------------------
+  chiron.csv    d2cee203085e0508faeb7a81f0cdb3dc0e49baa6190047806f05ce2226201154
+  constbnd.dat  409a1496dfc6b3ef2a407bcfebb98f573a5d3f750aaa4d48508b842a9913be30
+  de440.bsp     a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5

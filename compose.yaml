@@ -1,0 +1,98 @@
+# Astrolabio — single image-management interface (SPEC §10.3).
+# Compose Specification (no v1 syntax). Build context is the repo root;
+# Dockerfile is backend/Dockerfile; one build command: `docker compose build`
+# (add `--profile dev` / `--profile test` to build the other targets).
+#
+# Profiles:
+#   (default)  web      -> target prod  (byte-identical to what Coolify builds)
+#   dev        app-dev  -> target dev   (uvicorn --reload + Vite HMR)
+#   test       test     -> target test  (full suite incl. -m oracle)
+name: astrolabio
+
+services:
+  web:
+    image: astrolabio/web:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: prod
+    ports:
+      # Host port $PORT -> container port $PORT (the app binds 0.0.0.0:$PORT).
+      - "${PORT:-8000}:${PORT:-8000}"
+    environment:
+      PORT: ${PORT:-8000}
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}
+    env_file:
+      - path: .env
+        required: false
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ.get('PORT', '8000'), timeout=3)"
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+
+  app-dev:
+    profiles: ["dev"]
+    image: astrolabio/web:dev
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: dev
+    ports:
+      # Host defaults avoid the owner's local dev servers (:8000, :5173).
+      - "${DEV_BACKEND_PORT:-8001}:8000"
+      - "${DEV_FRONTEND_PORT:-5174}:5173"
+    environment:
+      # Vite proxies /api and /healthz to the backend inside this container.
+      VITE_API_PROXY_TARGET: http://127.0.0.1:8000
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # Source bind-mounts for hot reload (SPEC §10.3).
+      - ./backend:/app/backend
+      - ./frontend:/app/frontend
+      # Named volumes for caches + container-native installs. backend-data is
+      # seeded from the image's baked data (so dev works offline even on a
+      # fresh clone where host backend/data has no de440.bsp).
+      - backend-venv:/app/backend/.venv
+      - backend-data:/app/backend/data
+      - frontend-node-modules:/app/frontend/node_modules
+      - uv-cache:/root/.cache/uv
+      - npm-cache:/root/.npm
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+
+  test:
+    profiles: ["test"]
+    image: astrolabio/web:test
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: test
+    # Full suite including `-m oracle` (pyswisseph AGPL oracle; test target
+    # only). Needs network at test time for the Swiss Ephemeris .se1 files
+    # (downloaded by the test fixture into /tmp; never shipped).
+    # `docker compose --profile test run --rm test` runs the default command.
+    environment:
+      ASTROLABIO_SE_EPHE_PATH: /tmp/astrolabio_swisseph_ephe
+    volumes:
+      - swisseph-ephe:/tmp/astrolabio_swisseph_ephe
+
+volumes:
+  backend-venv:
+  backend-data:
+  frontend-node-modules:
+  uv-cache:
+  npm-cache:
+  swisseph-ephe:

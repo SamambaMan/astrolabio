@@ -10,6 +10,19 @@ permissions:
   - action: edit
     resource: "backend/*"
     effect: allow
+  # Milestone 3 (container delivery) root artifacts — SPEC §10.1 tree.
+  - action: edit
+    resource: "compose.yaml"
+    effect: allow
+  - action: edit
+    resource: ".dockerignore"
+    effect: allow
+  - action: edit
+    resource: ".env.example"
+    effect: allow
+  - action: edit
+    resource: "docs/DEPLOY.md"
+    effect: allow
   - action: edit
     resource: "backend/openapi.yaml"
     effect: deny

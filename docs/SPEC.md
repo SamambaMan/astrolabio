@@ -1,6 +1,6 @@
 # ASTROLABIO — Product & Technical Specification
 
-**Status:** **APPROVED** (2026-12-29; changelog current at **v1.14** — see §12). Implementation in progress per §11 workflow; milestones 1–2 + print/PDF shipped, deploy artifacts next.
+**Status:** **APPROVED** (2026-12-29; changelog current at **v1.15** — see §12). Implementation in progress per §11 workflow; milestones 1–3 + print/PDF shipped (container delivery verified end-to-end), Coolify/Cloudflare server setup next (owner-assisted).
 **Process:** Every change to this document is logged in §12. Decisions are marked `DECIDED`, proposals `PROPOSED`, unresolved items `OPEN` (see §9).
 
 ---
@@ -474,8 +474,8 @@ zoom/pan, light theme remain non-goals.
 ```text
 astrolabio/
 ├── compose.yaml                # ← the one tool for build/run/test (§10.3)
+├── .dockerignore               # build-context hygiene: no .env/LOCAL-REFS.md/*.bsp (§10.6/§10.7)
 ├── .env.example                # documented env vars; real .env never committed
-├── .python-version             # pinned by uv
 ├── .gitignore                  # (version control initialized by the project owner, not by the agent)
 ├── docs/
 │   ├── SPEC.md                 # this document
@@ -483,10 +483,13 @@ astrolabio/
 ├── backend/
 │   ├── pyproject.toml          # uv project; dependency groups §10.2
 │   ├── uv.lock                 # committed — reproducible builds
+│   ├── .python-version         # pinned by uv (lives with the uv project)
 │   ├── Dockerfile              # multi-stage: base → builder → prod | dev | test
 │   ├── src/astrolabio/         # pure core + FastAPI adapter (§6)
 │   ├── data/                   # vendored: constbnd.dat, de440.bsp, chiron table, LICENSE, SHA256SUMS
 │   ├── scripts/fetch_data.py   # dev/CI bootstrap only — never runs at app runtime
+│   ├── scripts/check_agpl.py   # prod-image AGPL containment assertion (§10.5-4)
+│   ├── scripts/dev_entrypoint.sh # compose dev target: uvicorn --reload + Vite (§10.3)
 │   └── tests/
 └── frontend/
     ├── package.json            # engines pinned (Node LTS), scripts: dev/build/lint/typecheck/gen:api
@@ -677,3 +680,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.12** | 2026-12-29 | **Identifier hygiene hard rule (§10.7):** gitignored root `LOCAL-REFS.md` created as the single home for GCP/account identifiers (project, billing accounts, key uid, authed email); SPEC/GCP.md carry only redacted placeholders; `guard` gains a BLOCK check that greps staged content against every `LOCAL-REFS.md` value + billing-id/`AIza` patterns. |
 | **1.13** | 2026-12-29 | **Q9 decided: PDF export = print stylesheet (Approach A)** — new §7.8 specifies the print layout (palette flip, A4 geometry, forced-visible panels, repeating provenance footer, wheel+positions content, Chrome as reference renderer); Python approach rejected for wheel-drift. Formerly a §7/§8 non-goal → now scoped v2 work. |
 | **1.14** | 2026-12-29 | **Q9 delivered — print/PDF shipped** (§7.8): print button, `@media print` stylesheet (A4, palette flip, fixed provenance footer, all panels forced visible), PrintChrome components, en+pt-BR keys; verified via generated PDFs (3 A4 pages, both locales); +9 tests → 134. **BUG #1 fixed** (i18next missing interpolation vars ×2 + all-keys guard test) and **BUG #2 fixed** (Ophiuchus: owner ruled no special treatment — all emphasis removed, uniform-styling invariant in tests) — #2 owner-verified, #1 pending. Spec-drift review items from guard cleared (status header, non-goals wording). |
+| **1.15** | 2026-12-29 | **Milestone 3 complete — container delivery (§10.1/§10.3):** `backend/Dockerfile` (multi-stage `uv-bin`/`frontend-builder`/`data` → `base` → `builder` → `prod`\|`dev`\|`test`; frontend built inside; DE440 fetched+SHA-verified at build in an early cached layer; prod re-verifies offline and asserts `import swisseph` fails; non-root, gunicorn+uvicorn workers on `0.0.0.0:$PORT`, `/healthz` HEALTHCHECK), root `compose.yaml` (profiles `web`/`app-dev`/`test`), root `.dockerignore` (excludes `.env`/`LOCAL-REFS.md`/`*.bsp`), `backend/data/LICENSE` (provenance: constbnd no-license fact + CDS terms, NAIF DE440 rules, Horizons query params), `docs/DEPLOY.md` (Coolify runbook + measured RSS 82.7 MB @1 worker / 141.4 MB @2), `backend/scripts/check_agpl.py` (AGPL containment assertion). Verified on Podman+Compose: prod up, SPA served, chart 200, **offline (`--network=none`) pass**, test profile 226 (199+27 oracle), dev profile smoke, host gates green. Tree fix: `.python-version` documented at `backend/` (uv convention), `.dockerignore` added. |
