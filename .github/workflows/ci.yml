@@ -7,8 +7,9 @@
 #   oracle    pytest -m oracle (AGPL pyswisseph, dev-only; .se1 files are
 #             downloaded at test time by tests/conftest.py, never committed)
 #   frontend  lint + typecheck + test + build + format:check + gen:api freshness
-#   image     docker build of the prod target + AGPL-containment assertion
-#             (check_agpl.py: prod image must fail `import swisseph`)
+#   image     docker build of ALL three targets (prod -> AGPL assertion
+#             via check_agpl.py: prod image must fail `import swisseph`;
+#             then dev, then test) with buildx GHA layer cache
 #
 # No environment, no secrets: tests are self-contained (data files are
 # sha256-pinned public downloads; the geocoder key is never needed by tests).
@@ -170,16 +171,52 @@ jobs:
           git diff --exit-code -- src/api/schema.ts
 
   image:
-    name: Prod image + AGPL containment
+    name: Docker image (prod, dev, test) + AGPL containment
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - uses: docker/setup-buildx-action@v3
+
+      # Build ALL three Dockerfile targets (owner decision) so any
+      # Dockerfile break surfaces on push, not at release time.
+      # Order matters: prod first — it populates the shared stages
+      # (base/builder/frontend-builder/data) that dev and test reuse,
+      # within this run and across runs via the GHA layer cache.
+      #
       # The Dockerfile's prod target already asserts containment at build
       # time (RUN ! python -c "import swisseph"); check_agpl.py re-probes
       # the built image with the network disabled (§10.5-4).
       - name: Build prod image
-        run: docker build -f backend/Dockerfile --target prod -t astrolabio/web:ci .
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: prod
+          tags: astrolabio/web:ci
+          load: true # needed: check_agpl.py runs the image via docker run
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
       - name: AGPL-containment assertion
         run: python3 backend/scripts/check_agpl.py astrolabio/web:ci
+
+      # dev/test: build-only (no load/push — the image itself is discarded,
+      # the build is the gate; layers persist in the GHA cache).
+      - name: Build dev image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: dev
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          target: test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
