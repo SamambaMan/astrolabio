@@ -124,4 +124,25 @@ describe('locale files (en source, pt-BR parity)', () => {
     expect(Object.keys(en.constellations)).toHaveLength(88);
     expect(Object.keys(ptBR.constellations)).toHaveLength(88);
   });
+
+  it('provide the print entry point and print header/footer keys in both languages (SPEC §7.8)', () => {
+    const printKeys = [
+      'nav.print',
+      'print.birthTime',
+      'print.birthPlace',
+      'print.birthUtc',
+      'print.birthHouses',
+      'print.footerBrand',
+      'print.footerMeta',
+    ];
+    for (const key of printKeys) {
+      expect(enFlat[key], `en:${key}`).toBeTruthy();
+      expect(ptFlat[key], `pt-BR:${key}`).toBeTruthy();
+    }
+    expect(enFlat['nav.print']).toBe('Print / Save as PDF');
+    expect(ptFlat['nav.print']).toBe('Imprimir / Salvar em PDF');
+    // Footer brand line required by §7.8
+    expect(enFlat['print.footerBrand']).toContain('Astrolabio');
+    expect(ptFlat['print.footerBrand']).toContain('Astrolabio');
+  });
 });

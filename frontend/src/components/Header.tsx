@@ -11,13 +11,19 @@ interface HeaderProps {
   onOpenAbout: () => void;
 }
 
-/** Top bar: title, language switch (§7.6, persisted in localStorage), About/Method. */
+/**
+ * Top bar: title, language switch (§7.6, persisted in localStorage),
+ * Print / Save as PDF (§7.8, browser print) and About/Method. Hidden in print.
+ */
 export function Header({ onOpenAbout }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const current = intlLocale(i18n.language);
 
   return (
-    <header className="border-b border-night-700/80 bg-night-950/70 backdrop-blur">
+    <header
+      data-print="hide"
+      className="border-b border-night-700/80 bg-night-950/70 backdrop-blur"
+    >
       <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <div className="flex items-baseline gap-3">
           <span aria-hidden="true" className="text-lg text-gold-400">
@@ -57,6 +63,31 @@ export function Header({ onOpenAbout }: HeaderProps) {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            data-testid="print-button"
+            onClick={() => {
+              if (typeof window.print === 'function') window.print();
+            }}
+            className="rounded-full border border-night-500 px-3 py-1.5 text-xs font-medium text-night-100 hover:border-gold-400 hover:text-gold-200"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 16 16"
+              className="mr-1.5 inline-block h-3.5 w-3.5 align-[-2px]"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M4.5 6V2.5h7V6" />
+              <rect x="2" y="6" width="12" height="5.5" rx="1" />
+              <path d="M4.5 9.5h7v4h-7z" />
+            </svg>
+            {t('nav.print')}
+          </button>
 
           <button
             type="button"

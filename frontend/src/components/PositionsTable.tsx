@@ -262,7 +262,9 @@ export function PositionsTable({
         </table>
       </div>
 
-      <p className="text-xs text-night-400">{t('positions.selectHint')}</p>
+      <p data-print="hide" className="text-xs text-night-400">
+        {t('positions.selectHint')}
+      </p>
     </div>
   );
 }

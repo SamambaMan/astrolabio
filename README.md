@@ -15,8 +15,9 @@ ephemeris, arcsecond-grade positions, and a stubborn commitment to showing you
 ## What it does
 
 - 🌌 **13 real constellation sectors** on the chart wheel — boundaries from the
-  official IAU 1930 (Delporte) dataset, unequal, recomputed per year, Ophiuchus
-  labeled in gold. Scorpius really is a sliver. That's not a bug, that's the sky.
+  official IAU 1930 (Delporte) dataset, unequal, recomputed per year. Ophiuchus
+  is just one of them, exactly like the others. Scorpius really is a sliver —
+  that's not a bug, that's the sky.
 - 🔭 **Real ephemeris** — Skyfield + JPL DE440 (1550–2649 supported), apparent
   geocentric positions, proper ΔT, retrograde flags. Cross-checked in CI against
   an independent Swiss Ephemeris oracle (dev-only; the shipped artifact stays

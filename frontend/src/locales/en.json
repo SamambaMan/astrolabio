@@ -8,9 +8,18 @@
   },
   "nav": {
     "about": "About & Method",
+    "print": "Print / Save as PDF",
     "language": "Language",
     "languageEn": "English",
     "languagePtBr": "Português (Brasil)"
+  },
+  "print": {
+    "birthTime": "{{time}} · {{zone}}",
+    "birthPlace": "Latitude {{lat}}°, longitude {{lon}}°",
+    "birthUtc": "Resolved UTC instant: {{utc}}",
+    "birthHouses": "House system: {{house}}",
+    "footerBrand": "Astrolabio — real IAU boundaries",
+    "footerMeta": "{{frame}} · ΔT {{deltaT}} s (TT − UT1) · {{ephemerisMode}} · computed {{computedAt}}"
   },
   "common": {
     "notAvailable": "—",
@@ -276,7 +285,7 @@
     "wheel": {
       "heading": "How to read the wheel",
       "sectors": "The outer ring shows the 13 constellations whose sky regions the ecliptic actually crosses — Aries through Pisces plus Ophiuchus (and Scorpius, which the Sun crosses only briefly). Sector boundaries sit at the real boundary-crossing longitudes for the chart's year, so sectors are visibly unequal and change over the years.",
-      "small": "Why is a sector so narrow? Scorpius is only a few degrees wide because the ecliptic merely grazes its corner; Ophiuchus is a full, labelled sector of its own. None of them are 30° signs.",
+      "small": "Why is a sector so narrow? Scorpius is only a few degrees wide because the ecliptic merely grazes its corner; Ophiuchus is a full sector like the others. None of them are 30° signs.",
       "caveat": "The wheel is a Sun-path projection. Planets leave the ecliptic (the Moon by ±5°, Pluto by up to ±17°), so a body inside one wheel sector can truly lie in a neighbouring constellation — even one the ecliptic never touches, such as Serpens. The positions table always shows the TRUE constellation.",
       "houses": "The inner ring shows house cusps — horizon-based geometry, a different thing from constellations — hence a separate ring."
     },

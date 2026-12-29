@@ -1,6 +1,6 @@
 # ASTROLABIO — Product & Technical Specification
 
-**Status:** **APPROVED** (2026-12-29; changelog current at **v1.9** — see §12). Implementation in progress per §11 workflow; milestones 1–2 complete, deploy artifacts next.
+**Status:** **APPROVED** (2026-12-29; changelog current at **v1.14** — see §12). Implementation in progress per §11 workflow; milestones 1–2 + print/PDF shipped, deploy artifacts next.
 **Process:** Every change to this document is logged in §12. Decisions are marked `DECIDED`, proposals `PROPOSED`, unresolved items `OPEN` (see §9).
 
 ---
@@ -342,6 +342,9 @@ in place.
    - Outer ring: **13 unequal constellation sectors** whose boundaries sit at the
      *real ecliptic longitudes of the boundary crossings for the chart's year* —
      visually unequal, Ophiuchus present and clearly labeled.
+      **Owner decision (BUG #2, 2026-12-29):** Ophiuchus receives **no special visual treatment** — a sign like any other (no brand highlight or
+      permanent emphasis; identity via its label/glyph like the other 12).
+      Selection (cyan ring) is the only visual state on the wheel.
    - Inner ring: house cusps (12 sectors, system-dependent) — deliberately drawn
      as a *different* ring to make the distinction (real constellations vs.
      horizon geometry) explicit.
@@ -396,8 +399,39 @@ visible, tooltips reachable via focus not only hover, SVG wheel has an
 `aria-label` + the positions table is its text equivalent (the table IS the
 accessible representation of the wheel).
 
+### 7.8 Print / PDF export (DECIDED Q9, 2026-12-29)
+
+Browser print (`window.print()` + dedicated `@media print` stylesheet) — user
+chooses "Save as PDF" in the print dialog. No libraries, no backend changes.
+
+**Print layout requirements:**
+- **Palette flip:** print uses a light theme (white bg, black text) — the dark
+  observatory theme would otherwise strip to white-on-white (browsers drop
+  backgrounds by default). The wheel gets a **print-safe palette**: dark/gold
+  strokes on white, hairline weights, no fill-heavy glows.
+- **Geometry:** `@page { size: A4; margin: 12mm }`; wheel sized in `mm`;
+  `break-before: page` before the positions table; `break-inside: avoid` on
+  table rows and the wheel block.
+- **Panels:** input panel, buttons, tab chrome hidden; **all tab panels forced
+  visible** (positions table prints regardless of active tab).
+- **Provenance footer:** `position: fixed` → repeats on every printed page
+  (Chrome): frame, ΔT, ephemeris mode, computed_at — the accuracy doctrine is
+  on every page of the PDF.
+- **Content (Q9):** birth data header, wheel, positions table (+ aspects list
+  if it fits the page flow), provenance footer. Ingresses excluded.
+- **i18n:** prints in the active UI language (en/pt-BR); `Intl` formatting
+  already applies.
+- **Chrome = reference renderer** (Cmd+P preview ≡ output). Firefox/Safari are
+  best-effort. Owner verifies via print preview; deviations → `docs/BUGS.md`.
+- **Entry point:** a "Print / Save as PDF" button in the header (near the
+  language switch), keyboard-reachable.
+- Tests: component test asserting the print button calls `window.print` and
+  that print-palette CSS exists; visual verification is manual (no E2E in v1).
+
 **Non-goals for v1 UI:** transits overlay, progressions, synastry,
-printing/PDF, accounts (Q5/§8), zoom/pan, light theme.
+printing/PDF was a non-goal until Q9 scoped it — the §7.8 print stylesheet is
+**shipped** (changelog 1.14). Accounts (Q5/§8),
+zoom/pan, light theme remain non-goals.
 
 ---
 
@@ -427,6 +461,7 @@ printing/PDF, accounts (Q5/§8), zoom/pan, light theme.
 | **Q6b** | **Boundary dataset source** (§5.1): | A) VizieR VI/49 via Bill Gray `constbnd.dat` (**B1875** rendition, rectilinear + known-error fix) · B) J2000 rendition (curved, more complex) · C) other transcription | **DECIDED: A** — simplest algorithm, documented provenance, official data |
 | **Q7** | **DST-ambiguous local times** (§3.6): earlier offset (flagged) vs. ask-the-user via UI? | A) API resolves earlier + `ambiguous: true`; UI warns · B) API rejects ambiguous input | **DECIDED: A** — warning banner with one-click override to later offset |
 | **Q8** | **Geocoding:** UI city search — provider API vs. offline dataset vs. manual coords? | A) **Google Geocoding API first** (needs key + billing; note Google ToS restricts caching results — geocoded places must not be persisted server-side beyond policy) · B) offline cities dataset · C) manual coords only | **DECIDED: A with fallback chain** — try Google Geocoder for address→lat/lon; UI always allows manual lat/lon entry and shows city-level centroid as fallback when geocoding fails/unavailable. Offline dataset remains a v1.1 option. *Blocked on: user-supplied Google Cloud API key (env var, never committed).* |
+| **Q9** | **PDF export approach + content** (§7.8): how should chart printing/PDF work (formerly a v1 non-goal), and what does it contain? | A) print stylesheet + `window.print()` · B) client-side jsPDF + svg2pdf · C) server-side Playwright `POST /api/export/pdf` · D) Python (WeasyPrint/ReportLab) | **DECIDED: A** — browser print + `@media print` yields decent vector-quality PDF from the existing single-screen layout (print palette flip, `@page` A4, fixed repeating provenance footer, panels forced visible). Zero new deps; foundation reusable if C is ever wanted. **D rejected**: re-implements the wheel in Python → geometry drift. **Content: wheel + positions tables** (+ birth data + provenance footer; ingresses excluded). Chrome = reference renderer, owner verifies via print preview. |
 
 ---
 
@@ -640,3 +675,5 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.10** | 2026-12-29 | **First release engineering pass:** BUG #1 fixed (`{{year}}` interpolation, + latent `{{min}}/{{max}}`, class-wide guards, 124 frontend tests). **Git initialized** — owner explicitly delegated local VCS to the coordinator (reversing §10.1 owner-only rule; `git push` remains denied in `opencode.jsonc`). `.gitignore` expanded (Python/uv + Node defaults + data exclusions), `README.md` added (playful+instructive), SPEC status header synced to v1.9, GCP.md billing/key ids redacted per owner. **`guard` pre-commit verdict: READY (0 BLOCK)** → root commit `3809b1d` (113 files). |
 | **1.11** | 2026-12-29 | **GCP project id/number redacted** from all tracked files (owner decision — earlier redaction scope was too narrow). Root commit rewritten (amend + reflog expire + object prune): safe because no remote existed and nothing was ever pushed; the identifiers no longer exist anywhere in `.git`. |
 | **1.12** | 2026-12-29 | **Identifier hygiene hard rule (§10.7):** gitignored root `LOCAL-REFS.md` created as the single home for GCP/account identifiers (project, billing accounts, key uid, authed email); SPEC/GCP.md carry only redacted placeholders; `guard` gains a BLOCK check that greps staged content against every `LOCAL-REFS.md` value + billing-id/`AIza` patterns. |
+| **1.13** | 2026-12-29 | **Q9 decided: PDF export = print stylesheet (Approach A)** — new §7.8 specifies the print layout (palette flip, A4 geometry, forced-visible panels, repeating provenance footer, wheel+positions content, Chrome as reference renderer); Python approach rejected for wheel-drift. Formerly a §7/§8 non-goal → now scoped v2 work. |
+| **1.14** | 2026-12-29 | **Q9 delivered — print/PDF shipped** (§7.8): print button, `@media print` stylesheet (A4, palette flip, fixed provenance footer, all panels forced visible), PrintChrome components, en+pt-BR keys; verified via generated PDFs (3 A4 pages, both locales); +9 tests → 134. **BUG #1 fixed** (i18next missing interpolation vars ×2 + all-keys guard test) and **BUG #2 fixed** (Ophiuchus: owner ruled no special treatment — all emphasis removed, uniform-styling invariant in tests) — #2 owner-verified, #1 pending. Spec-drift review items from guard cleared (status header, non-goals wording). |

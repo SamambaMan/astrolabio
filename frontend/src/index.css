@@ -35,8 +35,7 @@
 
   --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --font-sans:
-    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
-    sans-serif;
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace;
 }
@@ -84,5 +83,465 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+ * Print / Save as PDF (SPEC §7.8, Q9)
+ * --------------------------------------------------------------------------
+ * Browser print stylesheet: palette flip to a light theme, A4 geometry,
+ * print-safe wheel palette, forced-visible tab panels (ingresses excluded),
+ * repeating provenance footer, hidden interactive chrome. Chrome is the
+ * reference renderer. Rules live outside @layer so they override Tailwind v4
+ * utilities (which are emitted inside @layer utilities).
+ * ========================================================================== */
+
+@page {
+  size: A4;
+  margin: 12mm;
+}
+
+@media print {
+  /* --- Palette flip: dark observatory tokens → light print ink scale --- */
+  :root {
+    --color-night-950: #ffffff;
+    --color-night-900: #ffffff;
+    --color-night-850: #f8fafc;
+    --color-night-800: #f1f5f9;
+    --color-night-700: #dbe2ea;
+    --color-night-600: #94a3b8;
+    --color-night-500: #64748b;
+    --color-night-400: #4b5563;
+    --color-night-300: #334155;
+    --color-night-200: #1f2937;
+    --color-night-100: #111827;
+    --color-night-50: #000000;
+
+    --color-gold-200: #78350f;
+    --color-gold-300: #92400e;
+    --color-gold-400: #a16207;
+    --color-gold-500: #b45309;
+    --color-gold-600: #854d0e;
+    --color-gold-700: #fef3c7;
+
+    --color-aurora-200: #155e75;
+    --color-aurora-300: #0e7490;
+    --color-aurora-400: #0e7490;
+    --color-aurora-500: #0891b2;
+    --color-aurora-600: #155e75;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+  }
+
+  body {
+    background-image: none !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    font-size: 10pt;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* --- Visibility switches --- */
+  [data-print='hide'],
+  [data-print='exclude'] {
+    display: none !important;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    display: none !important;
+  }
+
+  [role='tablist'],
+  [data-testid='about-backdrop'],
+  [data-testid='wheel-tooltip'] {
+    display: none !important;
+  }
+
+  /* Print-only blocks (birth-data header, repeating provenance footer) */
+  [data-print='print-only'] {
+    display: block !important;
+  }
+
+  /* --- Page flow & layout reset --- */
+  main {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 0 16mm 0 !important;
+  }
+
+  .app-layout {
+    display: block !important;
+  }
+
+  .overflow-x-auto {
+    overflow: visible !important;
+  }
+
+  #chart-wheel {
+    border: none !important;
+    background: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+    break-inside: avoid;
+  }
+
+  /* Wheel block sized in mm, centered, kept on one page */
+  #chart-wheel svg[data-testid='chart-wheel'] {
+    display: block;
+    width: 160mm;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+    break-inside: avoid;
+  }
+
+  /* --- Birth data header block at the top of page 1 --- */
+  [data-testid='print-header'] {
+    display: block !important;
+    margin-bottom: 4mm;
+    padding-bottom: 2.5mm;
+    border-bottom: 0.4mm solid #1f2937;
+    break-after: avoid;
+  }
+
+  [data-testid='print-header'] .print-brand {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 17pt;
+    color: #111827;
+    letter-spacing: 0.02em;
+  }
+
+  [data-testid='print-header'] .print-tagline {
+    margin: 0;
+    font-size: 8.5pt;
+    color: #4b5563;
+  }
+
+  [data-testid='print-header'] .print-birth {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5mm 6mm;
+    margin-top: 2.5mm;
+    font-size: 9.5pt;
+    color: #111827;
+  }
+
+  [data-testid='print-header'] .print-birth p {
+    margin: 0;
+  }
+
+  /* --- Tab panels: forced visible; ingresses excluded from print --- */
+  [data-testid='data-tabs'] {
+    margin: 0 !important;
+    border: none !important;
+    background: none !important;
+    border-radius: 0 !important;
+  }
+
+  [role='tabpanel'] {
+    display: block !important;
+  }
+
+  [role='tabpanel'][data-print='exclude'] {
+    display: none !important;
+  }
+
+  #tab-panel-positions {
+    break-before: page;
+    padding: 0 !important;
+  }
+
+  /* Provenance panel starts on its own page and is compacted so it fits on
+     one page — keeping clear of the fixed footer at the bottom of the page. */
+  #tab-panel-provenance {
+    break-before: page;
+    padding: 0 !important;
+    margin-top: 0 !important;
+    font-size: 8pt;
+    line-height: 1.3;
+  }
+
+  /* Normalize the utility font sizes (text-xs / text-sm / text-[11px]) to the
+     compact print size so the whole panel fits on its page above the footer. */
+  #tab-panel-provenance p,
+  #tab-panel-provenance dt,
+  #tab-panel-provenance dd,
+  #tab-panel-provenance span {
+    font-size: inherit !important;
+  }
+
+  #tab-panel-provenance h3 {
+    font-size: 12pt;
+  }
+
+  #tab-panel-provenance h4 {
+    margin-bottom: 0.8mm !important;
+    font-size: 9pt;
+  }
+
+  #tab-panel-provenance h5 {
+    font-size: 8pt;
+  }
+
+  #tab-panel-provenance section {
+    padding: 0.9mm 1.3mm !important;
+  }
+
+  #tab-panel-provenance .rounded-lg {
+    padding: 0.7mm !important;
+  }
+
+  #tab-panel-provenance .space-y-4 > * + * {
+    margin-top: 1.2mm !important;
+  }
+
+  #tab-panel-provenance .space-y-3 > * + * {
+    margin-top: 0.8mm !important;
+  }
+
+  #tab-panel-provenance .space-y-2 > * + * {
+    margin-top: 0.4mm !important;
+  }
+
+  #tab-panel-provenance .space-y-1\.5 > * + * {
+    margin-top: 0.3mm !important;
+  }
+
+  /* --- Positions table --- */
+  table {
+    width: 100% !important;
+    min-width: 0 !important;
+    border-collapse: collapse !important;
+    font-size: 8.5pt !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr {
+    break-inside: avoid;
+  }
+
+  th,
+  td {
+    padding: 1mm 1.2mm !important;
+  }
+
+  #tab-panel-positions table {
+    border: 0.3mm solid #94a3b8 !important;
+  }
+
+  #tab-panel-positions tr {
+    border-color: #cbd5e1 !important;
+  }
+
+  #tab-panel-positions thead tr {
+    border-color: #64748b !important;
+  }
+
+  /* Section headings stay with their content on the compact provenance page. */
+  #tab-panel-provenance h3,
+  #tab-panel-provenance h4,
+  #tab-panel-provenance h5 {
+    break-after: avoid;
+  }
+
+  /* --- Print-safe wheel palette (dark ink / muted gold / muted cyan on white) --- */
+  #chart-wheel [data-testid='wheel-backdrop'] {
+    fill: #ffffff !important;
+    stroke: #1f2937 !important;
+    stroke-width: 0.7px !important;
+  }
+
+  #chart-wheel [data-testid='aspect-circle'] {
+    stroke: #94a3b8 !important;
+    stroke-width: 0.5px !important;
+  }
+
+  #chart-wheel [data-testid='aspect-lines'] line {
+    stroke-width: 0.8px !important;
+    stroke-opacity: 0.95 !important;
+  }
+
+  #chart-wheel [data-testid='aspect-lines'] line[data-aspect='conjunction'] {
+    stroke: #334155 !important;
+  }
+
+  #chart-wheel [data-testid='aspect-lines'] line[data-aspect='sextile'] {
+    stroke: #0369a1 !important;
+  }
+
+  #chart-wheel [data-testid='aspect-lines'] line[data-aspect='square'] {
+    stroke: #b91c1c !important;
+  }
+
+  #chart-wheel [data-testid='aspect-lines'] line[data-aspect='trine'] {
+    stroke: #15803d !important;
+  }
+
+  #chart-wheel [data-testid='aspect-lines'] line[data-aspect='opposition'] {
+    stroke: #a16207 !important;
+  }
+
+  /* House ring (separate inner ring) */
+  #chart-wheel [data-testid='house-ring'] path {
+    fill: #ffffff !important;
+    stroke: none !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] > g:nth-child(even) > path {
+    fill: #f1f5f9 !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] line {
+    stroke: #64748b !important;
+    stroke-width: 0.5px !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] line.stroke-gold-300 {
+    stroke: #92400e !important;
+    stroke-width: 0.9px !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] line.stroke-aurora-300 {
+    stroke: #0e7490 !important;
+    stroke-width: 0.9px !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] text {
+    fill: #475569 !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] text.fill-gold-300 {
+    fill: #78350f !important;
+  }
+
+  #chart-wheel [data-testid='house-ring'] text.fill-aurora-300 {
+    fill: #0e7490 !important;
+  }
+
+  /* Constellation sectors: identical print styling for all 13 constellations
+     (Ophiuchus included) — white / off-white fills, hairline dark outlines.
+     Resets the cyan hover/selection classes; selection is screen-only. */
+  #chart-wheel [data-testid='constellation-ring'] > g > path {
+    fill: #ffffff !important;
+    stroke: #1f2937 !important;
+    stroke-width: 0.6px !important;
+  }
+
+  #chart-wheel [data-testid='constellation-ring'] > g:nth-child(even) > path {
+    fill: #f8fafc !important;
+  }
+
+  #chart-wheel [data-testid='constellation-ring'] > g > text {
+    fill: #111827 !important;
+  }
+
+  #chart-wheel [data-testid='constellation-ring'] > g > text.fill-night-300 {
+    fill: #374151 !important;
+  }
+
+  #chart-wheel [data-testid='sector-separators'] line {
+    stroke: #475569 !important;
+    stroke-width: 0.5px !important;
+  }
+
+  /* Bodies: dark ink glyphs, printable leader lines, no hover/selection remnants */
+  #chart-wheel [data-testid='bodies'] > g {
+    opacity: 1 !important;
+  }
+
+  #chart-wheel [data-testid='bodies'] > g > text {
+    fill: #111827 !important;
+  }
+
+  #chart-wheel [data-testid='bodies'] > g > text.fill-gold-300 {
+    fill: #92400e !important;
+  }
+
+  #chart-wheel [data-testid='bodies'] > g > circle {
+    fill: #111827 !important;
+    stroke: none !important;
+  }
+
+  #chart-wheel [data-testid='bodies'] > g > line {
+    stroke: #64748b !important;
+    stroke-width: 0.4px !important;
+  }
+
+  /* Aspect legend swatches match the print line colors */
+  #chart-wheel [data-testid='wheel-legend'] [data-aspect-swatch] {
+    height: 0.5mm !important;
+    border-radius: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #chart-wheel [data-testid='wheel-legend'] [data-aspect-swatch='conjunction'] {
+    background-color: #334155 !important;
+  }
+
+  #chart-wheel [data-testid='wheel-legend'] [data-aspect-swatch='sextile'] {
+    background-color: #0369a1 !important;
+  }
+
+  #chart-wheel [data-testid='wheel-legend'] [data-aspect-swatch='square'] {
+    background-color: #b91c1c !important;
+  }
+
+  #chart-wheel [data-testid='wheel-legend'] [data-aspect-swatch='trine'] {
+    background-color: #15803d !important;
+  }
+
+  #chart-wheel [data-testid='wheel-legend'] [data-aspect-swatch='opposition'] {
+    background-color: #a16207 !important;
+  }
+
+  /* --- Repeating provenance footer: position: fixed repeats on every page in Chrome --- */
+  [data-testid='print-footer'] {
+    display: flex !important;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4mm;
+    padding-top: 1.2mm;
+    border-top: 0.3mm solid #94a3b8;
+    background: #ffffff;
+    font-size: 7pt;
+    line-height: 1.3;
+    color: #4b5563;
+  }
+
+  [data-testid='print-footer'] p {
+    margin: 0;
+  }
+
+  [data-testid='print-footer'] .print-footer-brand {
+    font-weight: 600;
+    color: #111827;
+    white-space: nowrap;
+  }
+
+  [data-testid='print-footer'] .print-footer-meta {
+    text-align: right;
   }
 }

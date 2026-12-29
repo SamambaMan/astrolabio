@@ -96,7 +96,11 @@ export function BirthInputPanel({
     errors[field] ? inputErrorClass : inputClass;
 
   return (
-    <section aria-labelledby="birth-heading" className={`${cardClass} p-4 sm:p-5`}>
+    <section
+      aria-labelledby="birth-heading"
+      data-print="hide"
+      className={`${cardClass} p-4 sm:p-5`}
+    >
       <h2 id="birth-heading" className="font-display text-xl text-gold-200">
         {t('input.heading')}
       </h2>

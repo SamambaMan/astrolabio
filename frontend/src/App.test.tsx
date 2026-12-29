@@ -306,6 +306,17 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     const moonRow = screen.getByTestId('position-row-moon');
     expect(within(moonRow).getByText('Serpente')).toBeInTheDocument();
 
+    // Print surface also follows the active language (pt-BR accents rendered)
+    expect(screen.getByRole('button', { name: 'Imprimir / Salvar em PDF' })).toBeInTheDocument();
+    expect(screen.getByTestId('print-footer')).toHaveTextContent(
+      'Astrolabio — fronteiras reais da IAU',
+    );
+    expect(screen.getByTestId('print-birth-houses')).toHaveTextContent(
+      'Sistema de casas: Placidus',
+    );
+    expect(screen.getByTestId('print-birth-utc')).toHaveTextContent('Instante UTC resolvido');
+    expect(screen.getByTestId('print-footer-meta')).toHaveTextContent(/calculado em/);
+
     // Switch back; the persisted choice updates too.
     await user.click(screen.getByRole('button', { name: 'English' }));
     await waitFor(() =>
@@ -320,6 +331,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     await renderApp();
 
     await user.click(screen.getByRole('tab', { name: 'Ingresses' }));
+    const ingressPanel = screen.getByRole('tabpanel');
     const ophiuchusRow = await screen.findByTestId('ingress-row-ophiuchus', {}, { timeout: 3000 });
     expect(screen.getAllByTestId(/^ingress-row-/)).toHaveLength(13);
     expect(ophiuchusRow).toHaveTextContent('Ophiuchus');
@@ -327,14 +339,14 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     // 2026 has a 2025 comparison available → a signed delta, not "n/a"
     expect(within(ophiuchusRow).queryByText('n/a')).not.toBeInTheDocument();
     expect(ophiuchusRow).toHaveTextContent(/[+−±]/);
-    expect(screen.getByText(/year 2026/)).toBeInTheDocument();
+    expect(within(ingressPanel).getByText(/year 2026/)).toBeInTheDocument();
 
     // Year picker: next year re-fetches and updates caption + input
     const yearInput = screen.getByLabelText('Year');
     expect(yearInput).toHaveValue('2026');
     await user.click(screen.getByRole('button', { name: 'Next year' }));
     await waitFor(() => expect(screen.getByLabelText('Year')).toHaveValue('2027'));
-    expect(screen.getByText(/year 2027/)).toBeInTheDocument();
+    expect(within(ingressPanel).getByText(/year 2027/)).toBeInTheDocument();
 
     // Out-of-range year shows the validation message (bounds from capabilities: 1550–2649)
     fireEvent.change(screen.getByLabelText('Year'), { target: { value: '9999' } });
@@ -518,13 +530,14 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     const user = userEvent.setup();
     await renderApp();
     await user.click(screen.getByRole('tab', { name: 'Ingresses' }));
+    const ingressPanel = screen.getByRole('tabpanel');
     await screen.findByTestId('ingress-row-ophiuchus', {}, { timeout: 3000 });
 
     const yearInput = screen.getByLabelText('Year');
     fireEvent.change(yearInput, { target: { value: '2649' } });
     fireEvent.blur(yearInput);
     await waitFor(() => expect(screen.getByLabelText('Year')).toHaveValue('2649'));
-    expect(screen.getByText(/year 2649/)).toBeInTheDocument();
+    expect(within(ingressPanel).getByText(/year 2649/)).toBeInTheDocument();
 
     // Range edge: the final ingress's duration (next boundary beyond coverage) is null → "—"
     const sagittariusRow = await screen.findByTestId(
@@ -540,5 +553,183 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(years).toContain('2649');
     expect(years).toContain('2648');
     expect(years).not.toContain('2650');
+  });
+
+  it('has a keyboard-reachable Print / Save as PDF button that calls window.print() (SPEC §7.8)', async () => {
+    const printSpy = vi.fn();
+    vi.stubGlobal('print', printSpy);
+    const user = userEvent.setup();
+    await renderApp();
+
+    const button = screen.getByRole('button', { name: 'Print / Save as PDF' });
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute('data-testid', 'print-button');
+
+    // Keyboard reachable: focus lands on it, Enter activates print
+    button.focus();
+    expect(button).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    await user.click(button);
+    expect(printSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('renders the print-only birth header, provenance footer and panel structure for every tab state', async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    // Print-only blocks are hidden on screen and carry all §7.8 content
+    const printHeader = screen.getByTestId('print-header');
+    expect(printHeader).toHaveStyle({ display: 'none' });
+    expect(printHeader).toHaveAttribute('data-print', 'print-only');
+    expect(printHeader).toHaveTextContent('Astrolabio');
+    expect(screen.getByTestId('print-birth-time')).toHaveTextContent(
+      'Nov 1, 2026, 1:30 AM · America/New_York (UTC−04:00)',
+    );
+    expect(screen.getByTestId('print-birth-place')).toHaveTextContent(
+      'Latitude +40.7128°, longitude −74.0060°',
+    );
+    expect(screen.getByTestId('print-birth-utc')).toHaveTextContent('Resolved UTC instant:');
+    expect(screen.getByTestId('print-birth-utc')).toHaveTextContent('5:30:00');
+    expect(screen.getByTestId('print-birth-houses')).toHaveTextContent('House system: Placidus');
+
+    const printFooter = screen.getByTestId('print-footer');
+    expect(printFooter).toHaveStyle({ display: 'none' });
+    expect(printFooter).toHaveAttribute('data-print', 'print-only');
+    expect(printFooter).toHaveTextContent('Astrolabio — real IAU boundaries');
+    const footerMeta = screen.getByTestId('print-footer-meta');
+    expect(footerMeta).toHaveTextContent('ecliptic_of_date');
+    expect(footerMeta).toHaveTextContent('69.2 s');
+    expect(footerMeta).toHaveTextContent('(TT − UT1)');
+    expect(footerMeta).toHaveTextContent('de440_apparent');
+    expect(footerMeta).toHaveTextContent(/computed/);
+
+    // Interactive chrome is tagged for hide-in-print
+    expect(document.querySelector('header')).toHaveAttribute('data-print', 'hide');
+    expect(document.querySelector('footer')).toHaveAttribute('data-print', 'hide');
+    expect(screen.getByTestId('print-button').closest('header')).toHaveAttribute(
+      'data-print',
+      'hide',
+    );
+
+    // All tab panels stay mounted; inactive ones are hidden; ingresses are excluded from print
+    const positionsPanel = document.getElementById('tab-panel-positions');
+    const ingressPanel = document.getElementById('tab-panel-ingresses');
+    const provenancePanel = document.getElementById('tab-panel-provenance');
+    expect(positionsPanel).not.toBeNull();
+    expect(positionsPanel).not.toHaveStyle({ display: 'none' });
+    expect(ingressPanel).toHaveStyle({ display: 'none' });
+    expect(ingressPanel).toHaveAttribute('data-print', 'exclude');
+    expect(provenancePanel).toHaveStyle({ display: 'none' });
+    expect(provenancePanel).not.toHaveAttribute('data-print');
+
+    // Switching to Provenance hides the positions panel on screen, yet the
+    // positions table remains in the DOM so it always prints (forced visible).
+    await user.click(screen.getByRole('tab', { name: 'Provenance' }));
+    expect(screen.getByRole('tabpanel')).toBe(provenancePanel);
+    expect(positionsPanel).toHaveStyle({ display: 'none' });
+    expect(within(positionsPanel as HTMLElement).getAllByTestId(/^position-row-/)).toHaveLength(14);
+    expect(
+      within(positionsPanel as HTMLElement).getByTestId('position-row-moon'),
+    ).toHaveTextContent('Serpens');
+
+    // Tab chrome and interactive-only hints are tagged hide-in-print
+    expect(screen.getByRole('tablist')).toHaveAttribute('data-print', 'hide');
+    expect(
+      screen.getByText('Hover, focus or select a row to highlight the body on the wheel.'),
+    ).toHaveAttribute('data-print', 'hide');
+  });
+
+  it('opens with no selected sector, selects exactly one at a time, and styles all 13 sectors identically by default (BUG #2)', async () => {
+    await renderApp();
+    const allSectors = () => screen.getAllByTestId(/^wheel-sector-/);
+    const selectedSectors = () =>
+      allSectors().filter((sector) => sector.getAttribute('data-selected') === 'true');
+    const sectorPathClass = (sector: HTMLElement) =>
+      sector.querySelector('path')?.getAttribute('class') ?? '';
+    const sectorLabelClasses = (sector: HTMLElement) =>
+      Array.from(sector.querySelectorAll('text')).map((text) => text.getAttribute('class'));
+
+    const ophiuchus = () => screen.getByTestId('wheel-sector-ophiuchus');
+    const aries = () => screen.getByTestId('wheel-sector-aries');
+    const taurus = () => screen.getByTestId('wheel-sector-taurus');
+
+    // Default (resting) styling: only the two parity classes, shared by all 13 sectors.
+    const DEFAULT_EVEN = 'fill-night-800/80 stroke-night-600';
+    const DEFAULT_ODD = 'fill-night-850/70 stroke-night-600';
+    const restingClasses = allSectors().map(sectorPathClass);
+    expect(restingClasses).toHaveLength(13);
+    expect(new Set(restingClasses)).toEqual(new Set([DEFAULT_EVEN, DEFAULT_ODD]));
+    expect(restingClasses.every((cls) => !/gold|amber|aurora/.test(cls))).toBe(true);
+
+    // Ophiuchus is rendered exactly like the other 12: same parity default class as
+    // every other even-indexed sector (Aries, Gemini, …), same label classes, and
+    // no emphasis marker anywhere in the wheel.
+    expect(sectorPathClass(ophiuchus())).toBe(DEFAULT_EVEN);
+    expect(sectorPathClass(ophiuchus())).toBe(sectorPathClass(aries()));
+    expect(sectorLabelClasses(ophiuchus())).toEqual(sectorLabelClasses(aries()));
+    expect(allSectors().some((sector) => sector.hasAttribute('data-emphasis'))).toBe(false);
+    expect(document.querySelector('[data-emphasis]')).toBeNull();
+
+    // On open: NO selection, no tooltip
+    expect(selectedSectors()).toHaveLength(0);
+    expect(ophiuchus()).toHaveAttribute('data-selected', 'false');
+    expect(ophiuchus()).toHaveAttribute('data-active', 'false');
+    expect(ophiuchus()).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByTestId('wheel-tooltip')).not.toBeInTheDocument();
+
+    // Click A → only A selected; Ophiuchus keeps the plain default class
+    fireEvent.click(aries());
+    expect(selectedSectors()).toEqual([aries()]);
+    expect(aries()).toHaveAttribute('data-selected', 'true');
+    expect(aries()).toHaveAttribute('aria-pressed', 'true');
+    expect(ophiuchus()).toHaveAttribute('data-selected', 'false');
+    expect(sectorPathClass(ophiuchus())).toBe(DEFAULT_EVEN);
+    const selectedAriesClass = sectorPathClass(aries());
+    expect(selectedAriesClass).not.toBe(DEFAULT_EVEN);
+    // Selection is the only extra visual state (cyan interaction accent)
+    expect(selectedAriesClass).toContain('aurora');
+    expect(selectedAriesClass).not.toMatch(/gold|amber/);
+
+    // Click B → A is cleared, only B is selected; Ophiuchus is never dragged in
+    fireEvent.click(taurus());
+    expect(selectedSectors()).toEqual([taurus()]);
+    expect(aries()).toHaveAttribute('data-selected', 'false');
+    expect(aries()).toHaveAttribute('aria-pressed', 'false');
+    expect(sectorPathClass(aries())).toBe(DEFAULT_EVEN);
+    expect(taurus()).toHaveAttribute('data-selected', 'true');
+    expect(sectorPathClass(taurus())).not.toBe(DEFAULT_ODD);
+    expect(sectorPathClass(ophiuchus())).toBe(DEFAULT_EVEN);
+
+    // Clicking B again deselects it → zero selected
+    fireEvent.click(taurus());
+    expect(selectedSectors()).toHaveLength(0);
+    expect(sectorPathClass(taurus())).toBe(DEFAULT_ODD);
+
+    // Selecting Ophiuchus: it gets the same cyan selection style as any other sector
+    fireEvent.click(ophiuchus());
+    expect(selectedSectors()).toEqual([ophiuchus()]);
+    expect(ophiuchus()).toHaveAttribute('data-selected', 'true');
+    const selectedOphiuchusClass = sectorPathClass(ophiuchus());
+    expect(selectedOphiuchusClass).toBe(selectedAriesClass);
+    fireEvent.click(ophiuchus());
+    expect(selectedSectors()).toHaveLength(0);
+    expect(ophiuchus()).toHaveAttribute('data-selected', 'false');
+    expect(sectorPathClass(ophiuchus())).toBe(DEFAULT_EVEN);
+
+    // Hovering another sector while A is pinned never moves the selection (hover = transient active)
+    fireEvent.click(aries());
+    fireEvent.mouseEnter(taurus());
+    expect(selectedSectors()).toEqual([aries()]);
+    expect(taurus()).toHaveAttribute('data-selected', 'false');
+    expect(taurus()).toHaveAttribute('data-active', 'true');
+    expect(sectorPathClass(taurus())).toContain('aurora');
+    expect(screen.getByTestId('wheel-tooltip')).toHaveTextContent('Taurus');
+    fireEvent.mouseLeave(taurus());
+    expect(selectedSectors()).toEqual([aries()]);
+    expect(sectorPathClass(taurus())).toBe(DEFAULT_ODD);
+    // Pinned sector's tooltip comes back once hover ends (tooltip behavior unchanged)
+    expect(screen.getByTestId('wheel-tooltip')).toHaveTextContent('Aries');
   });
 });

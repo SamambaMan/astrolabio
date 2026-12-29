@@ -40,18 +40,29 @@ function isActivationKey(event: KeyboardEvent<SVGGElement>): boolean {
   return event.key === 'Enter' || event.key === ' ';
 }
 
-/** Static Tailwind fill/stroke strings for a constellation sector (scanned at build time). */
-function sectorToneClass(
-  constellation: EclipticConstellation,
-  highlighted: boolean,
-  focused: boolean,
-  index: number,
-): string {
-  if (highlighted) {
-    return focused ? 'fill-gold-500/30 stroke-gold-200' : 'fill-gold-500/25 stroke-gold-300';
+type SectorVisualState = 'selected' | 'active' | 'plain';
+
+/**
+ * Static Tailwind fill/stroke strings for a constellation sector (scanned at
+ * build time).
+ *
+ * Visual language (BUG #2, owner ruling 2026-12-29):
+ * - every sector — Ophiuchus included — uses the same resting style (alternating
+ *   night fills by index parity, slate hairline); no sector is special-cased;
+ * - selection (pinned sector) and transient hover/focus feedback use the CYAN
+ *   interaction accent — selected = stronger fill + thick ring, hover/focus =
+ *   lighter fill + thinner ring. Selection is the only extra visual state.
+ */
+function sectorToneClass(state: SectorVisualState, focused: boolean, index: number): string {
+  if (state === 'selected') {
+    return focused
+      ? 'fill-aurora-500/35 stroke-aurora-200'
+      : 'fill-aurora-500/30 stroke-aurora-300';
   }
-  if (constellation === 'ophiuchus') {
-    return 'fill-gold-700/25 stroke-gold-500/70';
+  if (state === 'active') {
+    return focused
+      ? 'fill-aurora-500/20 stroke-aurora-200'
+      : 'fill-aurora-500/15 stroke-aurora-300';
   }
   return index % 2 === 0
     ? 'fill-night-800/80 stroke-night-600'
@@ -61,7 +72,8 @@ function sectorToneClass(
 /**
  * Hand-authored SVG chart wheel (SPEC §7 element 2). Geometry comes from the
  * pure modules in src/wheel/ — this component only draws it:
- * - outer ring: 13 unequal constellation sectors (Ophiuchus present + labeled);
+ * - outer ring: 13 unequal constellation sectors (Ophiuchus present + labelled
+ *   like the other 12 — no special styling, owner decision BUG #2);
  * - inner ring: 12 house cusps (a deliberately separate ring);
  * - bodies at true λ with Rx markers, leader lines for de-overlapped glyphs;
  * - aspect lines in the centre;
@@ -214,6 +226,7 @@ export function ChartWheel({
 
           {/* Backdrop */}
           <circle
+            data-testid="wheel-backdrop"
             cx={WHEEL_CENTER}
             cy={WHEEL_CENTER}
             r={WHEEL_RADII.rim}
@@ -232,6 +245,7 @@ export function ChartWheel({
               return (
                 <line
                   key={line.index}
+                  data-aspect={line.type}
                   x1={line.from.x}
                   y1={line.from.y}
                   x2={line.to.x}
@@ -246,6 +260,7 @@ export function ChartWheel({
           </g>
           <circle
             aria-hidden="true"
+            data-testid="aspect-circle"
             cx={WHEEL_CENTER}
             cy={WHEEL_CENTER}
             r={WHEEL_RADII.aspect}
@@ -310,6 +325,11 @@ export function ChartWheel({
               const highlighted = highlightedSector === sector.constellation;
               const focused = focusedSector === sector.constellation;
               const pinned = pinnedSector === sector.constellation;
+              const sectorState: SectorVisualState = pinned
+                ? 'selected'
+                : highlighted
+                  ? 'active'
+                  : 'plain';
               const glyph = constellationGlyph(
                 sector.constellation,
                 constellationIndex ?? undefined,
@@ -318,11 +338,13 @@ export function ChartWheel({
                 sector.constellation,
                 constellationIndex ?? undefined,
               );
-              const isOphiuchus = sector.constellation === 'ophiuchus';
+              const strokeWidth = pinned ? (focused ? 3.5 : 3) : highlighted ? 2.4 : 1;
               return (
                 <g
                   key={sector.constellation}
                   data-testid={`wheel-sector-${sector.constellation}`}
+                  data-selected={pinned ? 'true' : 'false'}
+                  data-active={highlighted ? 'true' : 'false'}
                   tabIndex={0}
                   role="button"
                   aria-pressed={pinned}
@@ -342,13 +364,9 @@ export function ChartWheel({
                 >
                   <path
                     d={sector.outerPath}
-                    className={sectorToneClass(
-                      sector.constellation,
-                      highlighted,
-                      focused,
-                      sector.index,
-                    )}
-                    strokeWidth={highlighted || focused ? 2.2 : 1}
+                    data-sector-path={sectorState}
+                    className={sectorToneClass(sectorState, focused, sector.index)}
+                    strokeWidth={strokeWidth}
                   />
                   <text
                     x={sector.glyphPoint.x}
@@ -356,7 +374,7 @@ export function ChartWheel({
                     textAnchor="middle"
                     dominantBaseline="central"
                     fontSize={sector.narrow ? 13 : 17}
-                    className={isOphiuchus ? 'fill-gold-200' : 'fill-night-100'}
+                    className="fill-night-100"
                   >
                     {textGlyph(glyph)}
                   </text>
@@ -366,7 +384,7 @@ export function ChartWheel({
                     textAnchor="middle"
                     dominantBaseline="central"
                     fontSize={sector.narrow ? 8 : 9}
-                    className={isOphiuchus ? 'fill-gold-200' : 'fill-night-300'}
+                    className="fill-night-300"
                   >
                     {abbr}
                   </text>
@@ -376,7 +394,7 @@ export function ChartWheel({
           </g>
 
           {/* Crisp sector boundary separators (geometry.separator) */}
-          <g aria-hidden="true">
+          <g aria-hidden="true" data-testid="sector-separators">
             {sectors.map((sector) => (
               <line
                 key={sector.constellation}
@@ -439,6 +457,7 @@ export function ChartWheel({
                   )}
                   {isFocused && (
                     <circle
+                      data-print="hide"
                       cx={marker.marker.x}
                       cy={marker.marker.y}
                       r={16}
@@ -449,6 +468,7 @@ export function ChartWheel({
                   )}
                   {isActive && (
                     <circle
+                      data-print="hide"
                       cx={marker.marker.x}
                       cy={marker.marker.y}
                       r={19}
@@ -487,6 +507,7 @@ export function ChartWheel({
         {tooltipTarget && (
           <div
             data-testid="wheel-tooltip"
+            data-print="hide"
             className="pointer-events-none absolute left-2 top-2 z-10 w-72 max-w-[85%] rounded-lg border border-night-600 bg-night-950/95 p-3 text-xs shadow-xl"
           >
             <WheelTooltip
@@ -503,6 +524,7 @@ export function ChartWheel({
       <p
         aria-live="polite"
         data-testid="wheel-readout"
+        data-print="hide"
         className="min-h-[1.25rem] text-center text-xs text-gold-200"
       >
         {activeBodyData &&
@@ -517,13 +539,14 @@ export function ChartWheel({
       </p>
 
       {/* Aspect legend */}
-      <div className="space-y-1">
+      <div data-testid="wheel-legend" className="space-y-1">
         <p className="text-xs font-medium text-night-300">{t('wheel.aspectLegend')}</p>
         <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-night-200">
           {ASPECT_ORDER.map((type) => (
             <li key={type} className="flex items-center gap-1.5">
               <span
                 aria-hidden="true"
+                data-aspect-swatch={type}
                 className="inline-block h-[3px] w-5 rounded-full"
                 style={{ backgroundColor: ASPECT_COLORS[type] }}
               />

@@ -20,6 +20,7 @@ import { Header } from './components/Header';
 import { IngressTable } from './components/IngressTable';
 import { LoadingLabel } from './components/LoadingLabel';
 import { PositionsTable } from './components/PositionsTable';
+import { PrintFooter, PrintHeader } from './components/PrintChrome';
 import { ProvenancePanel } from './components/ProvenancePanel';
 import { cardClass } from './components/styles';
 import type { TabId } from './components/tabIds';
@@ -403,6 +404,7 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       <a
         href="#chart-wheel"
+        data-print="hide"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-gold-500 focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-night-950"
       >
         {t('app.skipToContent')}
@@ -410,8 +412,11 @@ export default function App() {
 
       <Header onOpenAbout={openAbout} />
 
+      {/* Print-only birth-data header block at the top of page 1 (SPEC §7.8) */}
+      <PrintHeader chart={chart} />
+
       <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-5 sm:px-6">
-        <div className="grid items-start gap-5 lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
+        <div className="app-layout grid items-start gap-5 lg:grid-cols-[minmax(300px,360px)_minmax(0,1fr)]">
           <BirthInputPanel
             values={values}
             errors={errors}
@@ -437,7 +442,9 @@ export default function App() {
                 <h2 id="wheel-heading" className="font-display text-xl text-gold-200">
                   {t('wheel.heading')}
                 </h2>
-                <p className="text-xs text-night-300">{t('wheel.hint')}</p>
+                <p data-print="hide" className="text-xs text-night-300">
+                  {t('wheel.hint')}
+                </p>
               </div>
               {chart && (
                 <span className="rounded-full border border-night-600 bg-night-950/60 px-2.5 py-1 font-mono text-[11px] text-night-200">
@@ -517,9 +524,15 @@ export default function App() {
         <DataTabs activeTab={activeTab} onTabChange={setActiveTab} panels={tabs} />
       </main>
 
-      <footer className="mx-auto w-full max-w-[1400px] px-4 pb-6 pt-2 text-center text-[11px] text-night-400 sm:px-6">
+      <footer
+        data-print="hide"
+        className="mx-auto w-full max-w-[1400px] px-4 pb-6 pt-2 text-center text-[11px] text-night-400 sm:px-6"
+      >
         {t('app.footer')}
       </footer>
+
+      {/* Repeating provenance footer on every printed page (SPEC §7.8) */}
+      <PrintFooter chart={chart} />
 
       {aboutOpen && <AboutModal onClose={closeAbout} />}
     </div>

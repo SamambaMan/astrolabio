@@ -8,9 +8,18 @@
   },
   "nav": {
     "about": "Sobre e método",
+    "print": "Imprimir / Salvar em PDF",
     "language": "Idioma",
     "languageEn": "English",
     "languagePtBr": "Português (Brasil)"
+  },
+  "print": {
+    "birthTime": "{{time}} · {{zone}}",
+    "birthPlace": "Latitude {{lat}}°, longitude {{lon}}°",
+    "birthUtc": "Instante UTC resolvido: {{utc}}",
+    "birthHouses": "Sistema de casas: {{house}}",
+    "footerBrand": "Astrolabio — fronteiras reais da IAU",
+    "footerMeta": "{{frame}} · ΔT {{deltaT}} s (TT − UT1) · {{ephemerisMode}} · calculado em {{computedAt}}"
   },
   "common": {
     "notAvailable": "—",
@@ -276,7 +285,7 @@
     "wheel": {
       "heading": "Como ler a roda",
       "sectors": "O anel externo mostra as 13 constelações cujas regiões no céu a eclíptica realmente atravessa — de Áries a Peixes, mais Ofiúco (e Escorpião, que o Sol cruza só brevemente). As fronteiras dos setores ficam nas longitudes reais de cruzamento para o ano do mapa, então os setores são visivelmente desiguais e mudam com os anos.",
-      "small": "Por que um setor é tão estreito? Escorpião tem apenas alguns graus porque a eclíptica mal tangencia seu canto; Ofiúco é um setor próprio, pleno e rotulado. Nenhum deles é um signo de 30°.",
+      "small": "Por que um setor é tão estreito? Escorpião tem apenas alguns graus porque a eclíptica mal tangencia seu canto; Ofiúco é um setor pleno como os demais. Nenhum deles é um signo de 30°.",
       "caveat": "A roda é uma projeção do caminho do Sol. Os planetas saem da eclíptica (a Lua em ±5°, Plutão em até ±17°), então um corpo dentro de um setor da roda pode estar verdadeiramente em uma constelação vizinha — até uma que a eclíptica nunca toca, como Serpente. A tabela de posições sempre mostra a constelação VERDADEIRA.",
       "houses": "O anel interno mostra as cúspides das casas — geometria do horizonte, algo distinto das constelações — por isso um anel separado."
     },

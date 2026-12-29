@@ -12,8 +12,15 @@ interface DataTabsProps {
 
 /**
  * Bottom tab strip (SPEC §7 layout): Positions | Ingresses | Provenance.
- * ARIA tabs pattern with roving tabindex and arrow/Home/End navigation; only
- * the active panel is mounted.
+ * ARIA tabs pattern with roving tabindex and arrow/Home/End navigation.
+ *
+ * All three panels stay mounted; inactive ones are hidden on screen with an
+ * inline display:none (excluded from the a11y tree and tab order). The print
+ * stylesheet (§7.8) forces every non-`data-print="exclude"` panel visible so
+ * the positions table prints regardless of the active tab, while the ingress
+ * panel is hidden in print. (An inline style is used instead of the `hidden`
+ * attribute because Tailwind preflight marks `[hidden]` as !important inside
+ * @layer base, which beats unlayered print rules.)
  */
 export function DataTabs({ activeTab, onTabChange, panels }: DataTabsProps) {
   const { t } = useTranslation();
@@ -41,11 +48,13 @@ export function DataTabs({ activeTab, onTabChange, panels }: DataTabsProps) {
   return (
     <section
       aria-label={t('tabs.label')}
+      data-testid="data-tabs"
       className="mt-6 rounded-2xl border border-night-700 bg-night-900/70 shadow-2xl shadow-night-950/60"
     >
       <div
         role="tablist"
         aria-label={t('tabs.label')}
+        data-print="hide"
         onKeyDown={handleKeyDown}
         className="flex flex-wrap gap-1 border-b border-night-700 px-2 pt-2 sm:px-4"
       >
@@ -75,15 +84,20 @@ export function DataTabs({ activeTab, onTabChange, panels }: DataTabsProps) {
           );
         })}
       </div>
-      <div
-        role="tabpanel"
-        id={`tab-panel-${activeTab}`}
-        aria-labelledby={`tab-${activeTab}`}
-        tabIndex={0}
-        className="p-3 sm:p-4"
-      >
-        {panels[activeTab]}
-      </div>
+      {TAB_IDS.map((id) => (
+        <div
+          key={id}
+          role="tabpanel"
+          id={`tab-panel-${id}`}
+          aria-labelledby={`tab-${id}`}
+          tabIndex={activeTab === id ? 0 : -1}
+          style={activeTab === id ? undefined : { display: 'none' }}
+          data-print={id === 'ingresses' ? 'exclude' : undefined}
+          className="p-3 sm:p-4"
+        >
+          {panels[id]}
+        </div>
+      ))}
     </section>
   );
 }
