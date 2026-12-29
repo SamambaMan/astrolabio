@@ -291,3 +291,97 @@ with valid edge cert. Load test: **1,700 requests up to 60 concurrent →
 §5). Coolify gotchas hit: domain/redirect changes apply **only after
 redeploy**; `too many redirects` = the HTTP→HTTPS redirect being on
 somewhere (domain row *or* instance settings).
+
+---
+
+## 8. Tag-gated releases (SPEC §10.9) — setup & operation
+
+**Rule: `main` pushes never deploy. Only version tags (`vM.M`, e.g.
+`v1.0`) release to production.**
+
+> **`<HOOK_HOST>`** below = the hostname you choose for the hook —
+> prefer an **obscure, non-dictionary subdomain** (the management plane
+> must never be guessable; certificate-transparency logs are public).
+> **The real value lives only in the gitignored `LOCAL-REFS.md`, never in
+> this file or any commit** (identifier-hygiene rule, §10.7).
+
+The trigger chain:
+
+```
+git tag v1.0 && git push origin v1.0
+  → GitHub Actions (.github/workflows/deploy.yml, on: push tags v*)
+  → POST https://<HOOK_HOST>/api/v1/deploy?uuid=<app>&tag=v1.0
+      headers: Authorization: Bearer <Coolify token>
+               CF-Access-Client-Id/Secret  <Access service token>
+  → Gate 1: Cloudflare Access — service-token policy ONLY (no human login)
+  → Gate 2: WAF custom rule — only POST /api/v1/deploy* passes, all else blocked at edge
+  → Gate 3: Coolify API token (Bearer, deploy ability)
+  → Tunnel (host loopback) → Coolify builds the tagged ref → prod
+```
+
+### One-time setup (owner, ~15 min)
+
+> **No remote panel access — ever.** This host exists for one POST
+> endpoint; there is no human login on it (not even for you). The Coolify
+> panel stays exactly as private as it is today (LAN/SSH). The tunnel
+> route reaches the panel over **host loopback** (`127.0.0.1`), which
+> works regardless of the panel's bind address — your live app route
+> already proves cloudflared reaches host loopback.
+
+1. **Tunnel route (the hook)** — Cloudflare → Networking → Tunnels →
+   your tunnel → Routes → Add route (Published Application):
+   subdomain = your obscure `<HOOK_HOST>` word, domain `samamba.dev`,
+   service `http://127.0.0.1:<PORT>` where `<PORT>` is the Coolify panel
+   port. (Auto-creates the DNS CNAME; delete any pre-existing record for
+   that name first. Record hostname+port in `LOCAL-REFS.md`.)
+2. **Cloudflare Access (Gate 1)** — one.dash.cloudflare.com → Access →
+   Applications → Add → **Self-hosted** → domain `<HOOK_HOST>`:
+   - **Only** policy: Include → **Service token** → Create service token
+     → copy **Client ID** and **Client Secret** (→ GitHub next).
+   - **Do NOT add an email/identity policy** — that would create a human
+     login path to the panel. Service-token-only means every browser gets
+     403, permanently.
+3. **WAF custom rule (Gate 2)** — Cloudflare → Security → **WAF** →
+   Custom rules → Create rule:
+   - Expression (Expression Editor, raw):
+     `http.host eq "<HOOK_HOST>" and not (http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST")`
+   - Action: **Block**
+   - ⚠️ The `http.host` condition is **mandatory**: Custom Rules are
+     zone-wide, and without it this rule would block
+     `astrolabio.samamba.dev` (your whole site) too.
+   - This host now answers *only* `POST /api/v1/deploy*` (and only past
+     Gate 1); panel UI, `/login`, every other API path die at the edge —
+     Coolify is unreachable and un-fingerprintable from the internet.
+4. **Coolify API (Gate 3)** — panel → Settings → **API** → enable →
+   Create token (name `github-actions`, ability **Deploy**) → copy it.
+   Leave the API IP allowlist empty (Access + WAF are the gates).
+5. **GitHub repo → Settings → Secrets and variables → Actions:**
+   - Secrets: `COOLIFY_URL`=`https://<HOOK_HOST>`,
+     `COOLIFY_API_TOKEN`=<token from 4>,
+     `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`=<from 2>
+   - Variables: `COOLIFY_APP_UUID`=<your app's UUID from its Coolify URL>
+6. **Kill push-deploys:** GitHub → Settings → **Webhooks** → delete the
+   old Coolify webhook (it never fired — Coolify was LAN-only); Coolify →
+   app → **Advanced** → "Deploy on push (webhooks)" → **Disabled**.
+
+### Operating it
+
+```sh
+git tag v1.0 && git push origin v1.0      # release
+# watch: GitHub → Actions → "deploy-release" → then Coolify → app → Deployments
+```
+
+Rollback = redeploy any existing tag (same API with an older `tag=`, or
+the Coolify UI's deployment history).
+
+### Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| Action fails **403** | Access rejected it — service-token headers/secret wrong, or the service-token policy missing |
+| Action fails **401** | Coolify token wrong/expired, or API disabled (step 4) |
+| Action fails **404** | `COOLIFY_APP_UUID` wrong (check the app's Coolify URL) |
+| Action succeeds but wrong code | tag pushed before the workflow file existed — retag after this lands on `main` |
+| Any browser to `<HOOK_HOST>` gets 403 | **correct by design** — no human login exists there |
+| Action fails with CF error 1027/1035 or plain 403 before Coolify answers | WAF rule (step 3) or Access (step 2) rejected the request — check service-token headers and the rule expression |
+| `curl: (6) could not resolve` from CI | tunnel route/DNS not created yet (step 1) |

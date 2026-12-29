@@ -653,6 +653,46 @@ description, and status. Agent-found issues never go there (they live in the
 SPEC changelog/escalations, §11.2). Owner reports → coordinator routes the fix
 → owner verifies → status updated. History is append-only.
 
+### 10.9 Release process — tag-gated production deploys (DECIDED 2026-12-29)
+
+**Production deploys happen only for version tags, never for `main`
+pushes.** Owner convention: tags are `vM.M` (e.g. `v1.0`, `v1.1`).
+
+Flow: `git tag v1.0 && git push origin v1.0` → GitHub Actions
+(`.github/workflows/deploy.yml`, triggers on `push: tags: v*`) →
+`POST <HOOK_HOST>/api/v1/deploy?uuid=<app>&tag=<tag>` with four credentials
+→ Coolify builds **that exact tag** → prod. `main` pushes do nothing
+(the old push-to-deploy webhook is disabled/removed).
+
+**Why GitHub can reach a LAN-only Coolify:** the call traverses a
+Cloudflare Tunnel route (`<HOOK_HOST>` → loopback panel port; real hostname gitignored in `LOCAL-REFS.md`, never committed)
+gated by **three independent controls**: (1) a Cloudflare Access
+self-hosted application with a **service-token-only** policy (no human
+login exists on this host — not even for the owner; browsers always get
+403), (2) a **WAF custom rule** allowing only `POST /api/v1/deploy*` and
+blocking everything else at the edge (Coolify unreachable and
+un-fingerprintable from the internet), (3) the Coolify API token
+itself. **No remote panel access, ever** — the panel stays LAN/SSH-local;
+the hook reaches it over host loopback via cloudflared (empirically
+proven by the app's own route). The hostname is a non-dictionary
+`<HOOK_HOST>` recorded only in gitignored `LOCAL-REFS.md` (CT logs are
+public — management planes must not be discoverable).
+
+**Credential inventory (names only; values live in GitHub
+Secrets/variables + Coolify + Cloudflare, never in the repo):**
+
+| Where | Name | Purpose |
+|---|---|---|
+| GH secret | `COOLIFY_URL` | `https://<HOOK_HOST>` (value from `LOCAL-REFS.md`) |
+| GH secret | `COOLIFY_API_TOKEN` | Coolify API token, **deploy** ability |
+| GH secret | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Access service token (CI) |
+| GH variable | `COOLIFY_APP_UUID` | target application UUID |
+
+Setup steps, failure modes and rollback (redeploy a previous tag via the
+same API/UI) are documented in `docs/DEPLOY.md` §8. Future: pre-tag CI
+gates (§10.5 pipeline) can be added as a prerequisite job in the same
+workflow.
+
 ## 11. Agentic Development Workflow (OpenCode orchestration)
 
 > Ratified 2026-12-29. This session is the **coordinator**: it owns sequencing, milestone reporting to the user, and escalation; subagents own execution. All subagents run in OpenCode (`mode: subagent`), configured as Markdown files in `.opencode/agents/`.
@@ -747,3 +787,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.16** | 2026-12-29 | **First production deploy — site live at https://astrolabio.samamba.dev** (owner's Proxmox/Coolify + Cloudflare Tunnel, zone samamba.dev; zero open ports, origin IP hidden). Full chain verified end-to-end (SPA, healthz, capabilities, live geocoder, chart w/ DE440 in prod image); geocoder key runtime-only (build-arg warning fixed). Edge hardening: Always-Use-HTTPS + HSTS 180 d + nosniff; accepted residuals recorded. Owner-authorized penetration test: **no exploitable findings** (traversal/input/CORS/host-header/rate-limit all pass); 1,700-req load test → 0 failures, ~21–22 charts/s single-worker ceiling. DEPLOY.md §7 = live settings record. |
 | **1.17** | 2026-12-29 | **Q10 decided: social preview = static branded OG card** — new §7.9 specifies the 1200×630 card (screenshot of the real ChartWheel, no redrawn geometry), required `<meta>` tags in `frontend/index.html` with absolute `og:image` URL, English-only crawler metadata (exempt from i18n parity), PNG-header size/weight test invariants. Dynamic per-chart OG rejected (no shareable chart URLs; server-rendered wheel = Q9's rejected drift path). |
 | **1.18** | 2026-12-29 | **Q11 decided: shareable chart links = anchor + bit-packed token (SPEC §7.10)** — `#c=<base64url>` payload v1 (14/18-byte bit-pack: date/time to the second, µ-degree coords, house system, tz XOR offset per §6.1); server-side `/<userhash>` rejected (stateless/no-DB doctrine, 'hash' is one-way anyway); anchor chosen so birth data never reaches CF/gunicorn logs. Share button (i18n ×2) + hash hydration of the existing first-load compute. Frontend-only, contract unchanged. |
+| **1.19** | 2026-12-29 | **Release process decided: tag-gated prod deploys (SPEC §10.9)** — `main` pushes never deploy; version tags (`vM.M`) trigger `.github/workflows/deploy.yml` → Coolify `POST /api/v1/deploy?uuid&tag` through a Cloudflare Access-gated tunnel route (service-token headers) so LAN-only Coolify gains a CI path without binding a public port; push-to-deploy webhook retired. Credential inventory (names only) in §10.9, setup runbook + failure modes in DEPLOY.md §8. |

@@ -1,0 +1,50 @@
+# Release pipeline (SPEC §10.9): production deploys happen ONLY on
+# version tags (vM.M), never on main pushes. The workflow triggers
+# Coolify's deploy API for the tagged ref, through a Cloudflare
+# Access-gated tunnel route (service-token headers), so Coolify itself
+# stays unreachable to the raw internet.
+#
+# Required GitHub configuration (see docs/DEPLOY.md §8):
+#   Secrets:  COOLIFY_URL, COOLIFY_API_TOKEN, CF_ACCESS_CLIENT_ID,
+#             CF_ACCESS_CLIENT_SECRET
+#   Variable: COOLIFY_APP_UUID
+name: deploy-release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  coolify:
+    name: Deploy tag to Coolify
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Coolify deploy of the tagged ref
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in COOLIFY_URL COOLIFY_API_TOKEN COOLIFY_APP_UUID CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not configured"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "Deploying ${TAG} to ${COOLIFY_URL} (app ${COOLIFY_APP_UUID})"
+          # Response is JSON with deployment_uuid on success; -f fails the
+          # job on 4xx/5xx (401 = bad Coolify token, 403 = Access headers,
+          # 404 = wrong app uuid — see docs/DEPLOY.md §8 troubleshooting).
+          curl -fsS --max-time 30 --retry 2 --retry-delay 2 -X POST \
+            -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            "${COOLIFY_URL}/api/v1/deploy?uuid=${COOLIFY_APP_UUID}&tag=${TAG}"
+          echo
