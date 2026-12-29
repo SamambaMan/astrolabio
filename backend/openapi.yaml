@@ -1,0 +1,1317 @@
+# Astrolabio API contract — machine source of truth (SPEC §11.2).
+#
+# DECIDED conventions (semantic rules the schema cannot express live here):
+# - JSON longitudes are degrees of date, normalized to [0, 360), east positive.
+#   Every compute response carries meta.frame = "ecliptic_of_date" (SPEC §6).
+# - Supported year range is 1550..2649 (SPEC §3.4, §6.1-1, v1.3): the vendored
+#   DE440 kernel ends 2650-01-25 UTC, so 2649 is the last full supported year.
+#   Chart resolved instants must be ≤ 2649-12-31 23:59 UTC (beyond ⇒
+#   year_out_of_range); ingress queries are likewise year 1550..2649 inclusive.
+#   Range-edge fields whose next boundary falls beyond coverage are null —
+#   never extrapolated. The only null case at bound 2649 is Sagittarius-2649
+#   (the last, December entry in the calendar year): its duration/span ends
+#   at the Capricornus-2650 ingress (~Jan 20, 2650), beyond supported
+#   coverage (2649-12-31 23:59 UTC) even though the DE440 kernel runs to
+#   2650-01-25. Capricornus-2649 is NOT null: its duration/span ends at
+#   Aquarius-2649 (Feb 2649), in range.
+# - BirthInput carries exactly one of tz (IANA zone) or utc_offset_seconds
+#   (fixed offset). Both null/absent or both non-null is a 422. Offsets are in
+#   seconds so historical sub-minute LMT offsets survive round-trip.
+# - DST (SPEC §3.6 / Q7): an ambiguous (fall-back fold) or nonexistent
+#   (spring-forward gap) wall-clock time resolves to the EARLIER UTC offset by
+#   default; ResolvedBirth flags it. The UI one-click override re-posts with
+#   offset_preference: "later". offset_preference is ignored for fixed offsets.
+# - True constellation (SPEC §3.3 / Q1) is the IAU region containing the body,
+#   from all 88 constellations. Chart wheel sectors (constellation_sectors)
+#   are the Sun-path/ecliptic projection and can differ at high ecliptic
+#   latitude; degree_in_constellation is measured along the ecliptic within
+#   the sector containing the body's projected longitude.
+# - Domicile/exaltation ruler null means "none" (SPEC Q3: Ophiuchus
+#   domicile: none; likewise constellations outside the traditional 12).
+# - Aspects (SPEC §3.5.3 / Q4): major five only, at least one participant is
+#   a body (planet-to-angle included, angle-to-angle excluded). Orb limits in
+#   use are returned in meta.aspect_orbs on chart responses.
+# - Chiron (SPEC §5, §6.1-11): the vendored Horizons table (solution JPL#171,
+#   chiron.csv) covers exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC
+#   only; the loader enforces that exact table bound. Outside it, charts omit
+#   the chiron body/dignity/aspects and set chiron_unavailable_reason —
+#   never extrapolated.
+# - No authentication or rate limiting in v1 (SPEC §6.1-12); the exception is a
+#   backend-operational consideration for the paid-key geocode proxy only.
+# - Error responses carry no meta. /healthz carries no meta either: it is an
+#   infrastructure probe that must stay dependency-free (SPEC §10.1).
+# - The SPA served at "/" by FastAPI in production (SPEC §10.4) is static file
+#   serving, intentionally outside this API contract.
+
+openapi: 3.1.0
+
+info:
+  title: Astrolabio API
+  version: 0.3.1
+  description: |
+    Astronomically accurate natal charts over the 13 real IAU ecliptic
+    constellations (SPEC §1-§3). Positions come from Skyfield + JPL DE440,
+    apparent geocentric ecliptic of date (light-time, aberration, nutation
+    included; SPEC §3.2). Boundary classification precesses positions into
+    the B1875 frame internally (SPEC §3.1); that frame never appears in
+    longitude fields, only ecliptic-of-date longitudes are returned.
+
+    Every compute response carries meta {frame, delta_t, ephemeris_mode,
+    computed_at} (SPEC §1.3, §6). delta_t is ΔT = TT − UT1 in seconds as
+    computed by Skyfield's built-in delta_t model (not TT − UTC). Semantics
+    of meta.delta_t by endpoint:
+    chart = at the resolved birth instant; ingress = evaluated at
+    computed_at (each IngressEntry also carries its own delta_t, which is
+    authoritative for that ingress); static/geocode responses = at
+    computed_at.
+
+servers:
+  - url: /
+    description: >-
+      Same-origin. In production FastAPI serves the built frontend; in dev
+      the Vite dev server proxies /api here (SPEC §10.4).
+
+tags:
+  - name: Chart
+    description: Natal chart computation (SPEC §3.5, §3.6).
+  - name: Reference
+    description: Static/reference data (constellations, ingress table, capabilities).
+  - name: Geocoding
+    description: Address-to-coordinates proxy (SPEC §3.6 / Q8). Results are never persisted.
+  - name: System
+    description: Infrastructure probes (SPEC §10.1).
+
+paths:
+
+  /healthz:
+    get:
+      operationId: getHealthz
+      tags: [System]
+      summary: Liveness probe
+      description: >-
+        Constant-time, dependency-free (SPEC §10.1). Deliberately carries no
+        meta block so a probe can never fail on ephemeris/data problems.
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/capabilities:
+    get:
+      operationId: getCapabilities
+      tags: [Reference]
+      summary: Supported ranges and enumerations for UI controls
+      description: >-
+        Machine-readable discovery so the frontend never hardcodes the
+        supported year range 1550-2649 (ingress-table year picker,
+        birth-date bounds), the narrower Chiron coverage (exact instants
+        1600-01-01 00:00 → 2500-12-31 00:00 UTC, SPEC §5), or the
+        house-system / body / constellation selector lists (SPEC §7).
+        Added beyond the SPEC §6 draft endpoint list for exactly this reason.
+      responses:
+        "200":
+          description: Capabilities document.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CapabilitiesResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/chart:
+    post:
+      operationId: postChart
+      tags: [Chart]
+      summary: Compute a natal chart
+      description: >-
+        Bodies: the 11 DE440 bodies of SPEC §3.5.5/Q5 (Sun, Moon,
+        Mercury-Pluto, True Node) always, in BodyName order, plus Chiron as
+        the 12th only when the resolved instant lies within its vendored
+        table coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC
+        (SPEC §5, §6.1-11); the loader enforces that exact bound. Outside that
+        span Chiron is omitted everywhere (body, dignity, aspects) and
+        chiron_unavailable_reason is set — never extrapolated. Houses per
+        requested system (SPEC §3.5.2; Whole Sign does not exist). cusp 1 is
+        Asc and cusp 10 is MC except under Equal, where cusps are
+        Asc + n*30deg by definition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChartRequest"
+      responses:
+        "200":
+          description: Computed chart with resolved birth instant and meta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChartResponse"
+        "400":
+          description: >-
+            Semantic rejection: code year_out_of_range (resolved instant
+            outside supported years 1550..2649 — i.e. after
+            2649-12-31 23:59 UTC — supported_year_min/max present) or
+            invalid_timezone (unknown IANA zone).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "422":
+          description: >-
+            Schema validation failure (ValidationErrorResponse: malformed
+            datetime_local, lat/lon out of bounds, unknown house_system,
+            tz/utc_offset_seconds exclusivity violated).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/ingress:
+    get:
+      operationId: getIngress
+      tags: [Reference]
+      summary: Sun ingresses and durations for one year
+      description: >-
+        All 13 ecliptic ingresses whose instant falls in the requested UTC
+        year, chronological ascending (Capricornus, in January, is first;
+        Sagittarius, in December, is last). Duration runs to the
+        chronologically next ingress, which for Sagittarius — the last
+        entry of the calendar year — falls in the following calendar year
+        (SPEC §3.4). At year 2649 the Sagittarius duration is therefore
+        null: it ends at the Capricornus-2650 ingress (~Jan 20, 2650), which
+        lies beyond supported coverage (2649-12-31 23:59 UTC) even though
+        the vendored DE440 kernel ends 2650-01-25 UTC (2649 is the last
+        full supported year) — never extrapolated. Capricornus-2649 is not
+        null: its duration ends at Aquarius-2649 (Feb 2649), in range.
+        ingress_local is rendered in the tz query zone when given (§1.3
+        wall-clock reporting); when omitted it is null and the frontend
+        formats ingress_utc in the browser zone via Intl (SPEC §7.6).
+      parameters:
+        - name: year
+          in: query
+          required: true
+          description: UTC calendar year of the ingress instants (1550..2649 inclusive).
+          schema:
+            type: integer
+            minimum: 1550
+            maximum: 2649
+          example: 2026
+        - name: tz
+          in: query
+          required: false
+          description: >-
+            IANA zone for ingress_local (e.g. the browser's resolved zone).
+            Unknown zone -> 400 invalid_timezone.
+          schema:
+            type: string
+            minLength: 1
+          example: America/Sao_Paulo
+      responses:
+        "200":
+          description: Ingress table for the year, with meta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IngressResponse"
+        "400":
+          description: Unknown tz zone (code invalid_timezone).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "422":
+          description: Missing/out-of-range year, malformed tz.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/constellations:
+    get:
+      operationId: getConstellations
+      tags: [Reference]
+      summary: The 13 ecliptic constellations (static)
+      description: >-
+        Static reference data: zodiacal order, glyph and IAU abbreviation for
+        language-independent wheel labels (SPEC §7.6 lookup tables key off
+        `name`), plus traditional domicile/exaltation rulers (null =
+        none, Q3). Boundary longitudes are year-varying and therefore NOT
+        static; they are returned per chart in constellation_sectors.
+      responses:
+        "200":
+          description: Constellation reference list, with meta.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConstellationsResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+  /api/geocode:
+    get:
+      operationId: getGeocode
+      tags: [Geocoding]
+      summary: Proxy address search to lat/lon (Google Geocoder, Q8)
+      description: >-
+        Thin adapter concern only; the pure calculation core stays free
+        of it (SPEC §6). No result is persisted server-side (Google ToS);
+        Cache-Control: no-store is returned. Zero matches is a 200 with an
+        empty results array so the UI can fall back to manual lat/lon entry
+        (SPEC §3.6). Upstream failure (no key, quota, provider error) is a
+        502 upstream_unavailable; detail text never leaks key/quota internals.
+        No auth in v1 (SPEC §6.1-12); because this endpoint spends a paid
+        API key, the backend should consider rate limiting it operationally.
+      parameters:
+        - name: address
+          in: query
+          required: true
+          description: Free-form address or place query (trimmed server-side; blank -> 422).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+          example: Avenida Paulista, Sao Paulo
+        - name: language
+          in: query
+          required: false
+          description: >-
+            BCP 47 language for provider-localized formatted_address
+            (e.g. the UI locale en / pt-BR, SPEC §7.6). Omitted = provider default.
+          schema:
+            type: string
+            minLength: 1
+            pattern: '^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$'
+          example: pt-BR
+      responses:
+        "200":
+          description: Zero or more geocode results, with meta.
+          headers:
+            Cache-Control:
+              description: Results must not be persisted (Google ToS, Q8).
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeocodeResponse"
+        "422":
+          description: Missing/blank/overlong address, malformed language.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationErrorResponse"
+        "502":
+          description: Upstream geocoder unavailable (code upstream_unavailable).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+
+  responses:
+    InternalError:
+      description: Unhandled server failure (code internal_error). Generic detail only.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiErrorResponse"
+
+  schemas:
+
+    # ------------------------------------------------------------------ meta
+
+    Frame:
+      type: string
+      enum: [ecliptic_of_date]
+      description: Frame of every returned longitude (SPEC §6). Single allowed value in v1.
+      example: ecliptic_of_date
+
+    EphemerisMode:
+      type: string
+      enum: [de440_apparent]
+      description: >-
+        Position engine/mode label (SPEC §3.2, §6.1-4). de440_apparent =
+        Skyfield + JPL DE440 apparent geocentric ecliptic of date; Chiron
+        (when emitted) comes from the vendored Horizons table (chiron.csv,
+        solution JPL#171) under the same apparent convention, coverage
+        exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC only
+        (SPEC §5, §6.1-11).
+      example: de440_apparent
+
+    AspectOrbs:
+      type: object
+      additionalProperties: false
+      required: [conjunction, sextile, square, trine, opposition]
+      description: >-
+        Fixed orb limit (degrees) applied per aspect type (SPEC §3.5.3 / Q4:
+        8/4/6/6/8; ratified §6.1-4 — fixed, no per-request config). Disclosed
+        here so numbers are never silent. Orb testing is inclusive:
+        deviation <= limit.
+      properties:
+        conjunction:
+          type: number
+          minimum: 0
+          example: 8
+        sextile:
+          type: number
+          minimum: 0
+          example: 4
+        square:
+          type: number
+          minimum: 0
+          example: 6
+        trine:
+          type: number
+          minimum: 0
+          example: 6
+        opposition:
+          type: number
+          minimum: 0
+          example: 8
+
+    Meta:
+      type: object
+      additionalProperties: false
+      required: [frame, delta_t, ephemeris_mode, computed_at]
+      description: >-
+        Accuracy-doctrine block on every compute response (SPEC §1.3, §6).
+        aspect_orbs is present only on chart responses.
+      properties:
+        frame:
+          $ref: "#/components/schemas/Frame"
+        delta_t:
+          type: number
+          description: ΔT = TT − UT1 in seconds, as computed by Skyfield's built-in delta_t model, at the endpoint's reference instant (see info description); not TT − UTC.
+          example: 69.2
+        ephemeris_mode:
+          $ref: "#/components/schemas/EphemerisMode"
+        computed_at:
+          type: string
+          format: date-time
+          description: Server instant the computation ran (UTC).
+          example: "2026-12-29T14:03:22Z"
+        aspect_orbs:
+          $ref: "#/components/schemas/AspectOrbs"
+
+    Longitude:
+      type: number
+      minimum: 0
+      exclusiveMaximum: 360
+      description: Ecliptic longitude, degrees of date, normalized to [0, 360).
+      example: 173.42
+
+    # ------------------------------------------------------------ enumerations
+
+    BodyName:
+      type: string
+      enum:
+        [sun, moon, mercury, venus, mars, jupiter, saturn, uranus, neptune,
+         pluto, true_node, chiron]
+      description: >-
+        The 12 v1 bodies of SPEC §3.5.5/Q5, in canonical order: Sun, Moon,
+        Mercury-Pluto, True Lunar Node, Chiron. Lowercase machine identifier;
+        frontend localizes the label by this key (SPEC §7.6). Chiron appears
+        in chart output only within its vendored-table coverage (exact
+        instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC, SPEC §5, §6.1-11);
+        see ChartResponse.chiron_unavailable_reason.
+      example: sun
+
+    ChironUnavailableReason:
+      type: string
+      enum: [outside_chiron_coverage]
+      description: >-
+        Sole v1 reason Chiron is absent from a chart: the resolved instant
+        lies outside the vendored Horizons (JPL#171, chiron.csv) table
+        coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC
+        (SPEC §5, §6.1-11). The loader enforces that exact table bound and
+        the backend must never extrapolate beyond the table's first/last points. Present on
+        ChartResponse only as a non-null chiron_unavailable_reason; null
+        means Chiron was computed and is present in bodies/dignities.
+      example: outside_chiron_coverage
+
+    HouseSystem:
+      type: string
+      enum: [placidus, koch, regiomontanus, campanus, equal]
+      description: >-
+        v1 house systems (SPEC §3.5.2 / Q2). `equal` is Asc + n*30deg and is
+        flagged as a convention in the UI. Whole Sign intentionally absent.
+      example: placidus
+
+    OffsetPreference:
+      type: string
+      enum: [earlier, later]
+      description: >-
+        Which UTC offset to apply when datetime_local is ambiguous or
+        nonexistent in tz (SPEC Q7). Default earlier.
+      example: earlier
+
+    # (Constellation enums follow; JSON Schema $ref order does not matter.)
+
+    EclipticConstellation:
+      type: string
+      enum:
+        [aries, taurus, gemini, cancer, leo, virgo, libra, scorpius,
+         ophiuchus, sagittarius, capricornus, aquarius, pisces]
+      description: >-
+        One of the 13 IAU constellations the ecliptic passes through
+        (SPEC §2, §3.3), listed in zodiacal order starting at Aries.
+        Scorpius is the brief thirteenth crossing between Libra and
+        Ophiuchus (SPEC v1.1 §2 correction: 12 traditional + Ophiuchus,
+        with Scorpius's brief graze counted).
+      example: ophiuchus
+
+    # All 88 IAU constellations. The dataset's Serpens Caput and Serpens
+    # Cauda regions both report as `serpens`: Serpens is one IAU
+    # constellation in two parts (cf. SPEC §3.3 example "Serpens").
+    ConstellationName:
+      type: string
+      enum:
+        - andromeda
+        - antlia
+        - apus
+        - aquarius
+        - aquila
+        - ara
+        - aries
+        - auriga
+        - bootes
+        - caelum
+        - camelopardalis
+        - cancer
+        - canes_venatici
+        - canis_major
+        - canis_minor
+        - capricornus
+        - carina
+        - cassiopeia
+        - centaurus
+        - cepheus
+        - cetus
+        - chamaeleon
+        - circinus
+        - columba
+        - coma_berenices
+        - corona_australis
+        - corona_borealis
+        - corvus
+        - crater
+        - crux
+        - cygnus
+        - delphinus
+        - doradus
+        - draco
+        - equuleus
+        - eridanus
+        - fornax
+        - gemini
+        - grus
+        - hercules
+        - horologium
+        - hydra
+        - hydrus
+        - indus
+        - lacerta
+        - leo
+        - leo_minor
+        - lepus
+        - libra
+        - lupus
+        - lynx
+        - lyra
+        - mensa
+        - microscopium
+        - monoceros
+        - musca
+        - norma
+        - octans
+        - ophiuchus
+        - orion
+        - pavo
+        - pegasus
+        - perseus
+        - phoenix
+        - pictor
+        - pisces
+        - piscis_austrinus
+        - puppis
+        - pyxis
+        - reticulum
+        - sagitta
+        - sagittarius
+        - scorpius
+        - sculptor
+        - scutum
+        - serpens
+        - sextans
+        - taurus
+        - telescopium
+        - triangulum
+        - triangulum_australe
+        - tucana
+        - ursa_major
+        - ursa_minor
+        - vela
+        - virgo
+        - volans
+        - vulpecula
+      description: >-
+        True IAU constellation of a direction in space (SPEC §3.3 / Q1).
+        Lowercase machine identifier; the frontend localizes labels by this
+        key (SPEC §7.6) and must tolerate the fallback of the raw identifier.
+      example: aquila
+
+    AspectType:
+      type: string
+      enum: [conjunction, sextile, square, trine, opposition]
+      description: Major aspects only (SPEC §3.5.3 / Q4).
+      example: trine
+
+    AspectParticipant:
+      type: string
+      enum:
+        [sun, moon, mercury, venus, mars, jupiter, saturn, uranus, neptune,
+         pluto, true_node, chiron, asc, mc]
+      description: >-
+        Aspect endpoint: any body, or the Asc/MC angle (SPEC §3.5.3 includes
+        planet-to-angle aspects). Single flat enum on purpose: codegen stays
+        a plain string union (no polymorphism). `chiron` is emitted only
+        when Chiron is in coverage (exact instants
+        1600-01-01 00:00 → 2500-12-31 00:00 UTC, SPEC §5, §6.1-11).
+      example: mars
+
+    ApiErrorCode:
+      type: string
+      enum: [year_out_of_range, invalid_timezone, upstream_unavailable, internal_error]
+      description: Machine code the frontend maps to a localized message; `detail` is an English fallback, not display copy.
+      example: year_out_of_range
+
+    # ------------------------------------------------------------- birth input
+
+    # SEMANTIC RULE (schema cannot express it): exactly one of tz /
+    # utc_offset_seconds must be non-null. Both or neither -> 422.
+    BirthInput:
+      type: object
+      additionalProperties: false
+      required: [datetime_local, latitude, longitude]
+      description: >-
+        Birth data as entered (SPEC §3.6). Wall-clock + zone, or wall-clock +
+        fixed offset for historical periods without zone rules.
+      properties:
+        datetime_local:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$'
+          description: >-
+            Naive wall-clock ISO 8601, no offset suffix ("2026-03-15T14:30"
+            or with seconds/fraction), proleptic Gregorian (Python datetime
+            semantics). Calendar validity and the supported range of the
+            resolved instant (UTC years 1550..2649; instant
+            ≤ 2649-12-31 23:59 UTC) are semantic checks (422 / 400
+            year_out_of_range respectively).
+          example: "2026-03-15T14:30:00"
+        tz:
+          type: ["string", "null"]
+          minLength: 1
+          description: IANA zone name for zoneinfo (e.g. America/Sao_Paulo). Null when utc_offset_seconds is used.
+          example: America/Sao_Paulo
+        utc_offset_seconds:
+          type: ["integer", "null"]
+          minimum: -43200
+          maximum: 50400
+          description: >-
+            Fixed UTC offset in seconds (historical zones without rules).
+            Seconds, not minutes, so sub-minute LMT offsets are exact.
+            Null when tz is used.
+          example: -11028
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+          description: Geographic latitude, decimal degrees, north positive.
+          example: -23.5505
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+          description: Geographic longitude, decimal degrees, east positive.
+          example: -46.6333
+        altitude_m:
+          type: number
+          minimum: -1000
+          maximum: 10000
+          default: 0
+          description: Observer altitude in metres. Stored/echoed in v1, unused (SPEC §3.6).
+          example: 760
+        offset_preference:
+          $ref: "#/components/schemas/OffsetPreference"
+
+    ResolvedBirth:
+      type: object
+      additionalProperties: false
+      required:
+        [datetime_local, tz, utc_offset_seconds, utc_datetime, latitude,
+         longitude, altitude_m, ambiguous, nonexistent]
+      description: >-
+        BirthInput echoed with the resolution actually applied: the UTC
+        instant used for every computation and the offset behind it. The UI
+        DST banner (SPEC §7) keys off ambiguous/nonexistent. `ambiguous`
+        (fall-back fold: local time occurs twice) and `nonexistent`
+        (spring-forward gap: local time is skipped) are split here so the
+        banner wording can be accurate; both resolve per offset_preference,
+        default earlier (SPEC §3.6 / Q7).
+      properties:
+        datetime_local:
+          type: string
+          example: "2026-03-15T14:30:00"
+        tz:
+          type: ["string", "null"]
+          example: America/Sao_Paulo
+        utc_offset_seconds:
+          type: integer
+          description: Offset actually applied to produce utc_datetime.
+          example: -10800
+        utc_datetime:
+          type: string
+          format: date-time
+          description: Resolved instant in UTC; all chart math derives from this.
+          example: "2026-03-15T17:30:00Z"
+        latitude:
+          type: number
+          example: -23.5505
+        longitude:
+          type: number
+          example: -46.6333
+        altitude_m:
+          type: number
+          example: 760
+        ambiguous:
+          type: boolean
+          example: false
+        nonexistent:
+          type: boolean
+          example: false
+
+    ChartRequest:
+      type: object
+      additionalProperties: false
+      required: [birth]
+      description: house_system omitted defaults to placidus (the primary system, SPEC §3.5.2).
+      properties:
+        birth:
+          $ref: "#/components/schemas/BirthInput"
+        house_system:
+          $ref: "#/components/schemas/HouseSystem"
+
+    # ------------------------------------------------------------- chart output
+
+    BodyPosition:
+      type: object
+      additionalProperties: false
+      required:
+        [name, longitude, latitude, speed, constellation,
+         degree_in_constellation, retrograde, house]
+      description: >-
+        One v1 body (SPEC §3.5.5 / Q5). Emitted only when the position was
+        actually computed — fields are never null placeholders; Chiron is
+        omitted entirely outside its vendored-table coverage (exact
+        instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC, SPEC §5, see
+        ChartResponse.chiron_unavailable_reason). `constellation` is the
+        TRUE IAU constellation (Q1) and may differ from the ecliptic sector
+        the body is drawn in on the wheel at high latitude (§3.3 caveat).
+        `degree_in_constellation` is the along-ecliptic offset from the
+        start of the ecliptic sector containing the projected longitude,
+        hence in [0, that sector's span). `house` is the house of the
+        projected longitude under the requested system (needed by the
+        positions table, SPEC §7). `speed` is signed ecliptic-longitude
+        rate in degrees/day (negative = retrograde motion).
+      properties:
+        name:
+          $ref: "#/components/schemas/BodyName"
+        longitude:
+          $ref: "#/components/schemas/Longitude"
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+          description: Ecliptic latitude beta, degrees.
+          example: 1.85
+        speed:
+          type: number
+          description: Signed d(lambda)/dt, degrees per day. Negative implies retrograde.
+          example: -0.24
+        constellation:
+          $ref: "#/components/schemas/ConstellationName"
+        degree_in_constellation:
+          type: number
+          minimum: 0
+          maximum: 360
+          example: 12.44
+        retrograde:
+          type: boolean
+          example: false
+        house:
+          type: integer
+          minimum: 1
+          maximum: 12
+          example: 7
+
+    Angles:
+      type: object
+      additionalProperties: false
+      required: [asc, mc]
+      description: Ascendant and Midheaven ecliptic longitudes (SPEC §3.5.1). No other angles in v1.
+      properties:
+        asc:
+          $ref: "#/components/schemas/Longitude"
+        mc:
+          $ref: "#/components/schemas/Longitude"
+
+    HouseCusp:
+      type: object
+      additionalProperties: false
+      required: [house, cusp_longitude, constellation, ruler]
+      description: >-
+        One house cusp (SPEC §3.5.2). `constellation` is the true
+        constellation of the cusp longitude (always an ecliptic
+        constellation for an ecliptic point). `ruler` is that
+        constellation's traditional domicile ruler; null = none (Q3).
+      properties:
+        house:
+          type: integer
+          minimum: 1
+          maximum: 12
+          example: 1
+        cusp_longitude:
+          $ref: "#/components/schemas/Longitude"
+        constellation:
+          $ref: "#/components/schemas/ConstellationName"
+        ruler:
+          anyOf:
+            - $ref: "#/components/schemas/BodyName"
+            - type: "null"
+          example: null
+
+    Aspect:
+      type: object
+      additionalProperties: false
+      required: [body_a, body_b, type, angle, separation, orb, applying]
+      description: >-
+        One major aspect within orb (limits in ChartResponse.meta.aspect_orbs).
+        `angle` is the exact geometric angle of `type`; `separation` is the
+        actual folded angular separation (0..180); `orb` is
+        |separation - angle|. `applying` is true when the orb is shrinking
+        (from signed speeds; for planet-angle aspects, the planet's motion
+        against the fixed angle). Pairs are canonical: body_a precedes
+        body_b in BodyName order, angles (asc, mc) sort after all bodies.
+        Note: the draft's `exact_orb` field is dropped as undefined in
+        SPEC §6 — `orb` carries the deviation, `angle` the exact value.
+      properties:
+        body_a:
+          $ref: "#/components/schemas/AspectParticipant"
+        body_b:
+          $ref: "#/components/schemas/AspectParticipant"
+        type:
+          $ref: "#/components/schemas/AspectType"
+        angle:
+          type: number
+          enum: [0, 60, 90, 120, 180]
+          description: Exact angle for type (conjunction 0, sextile 60, square 90, trine 120, opposition 180).
+          example: 120
+        separation:
+          type: number
+          minimum: 0
+          maximum: 180
+          example: 117.4
+        orb:
+          type: number
+          minimum: 0
+          example: 2.6
+        applying:
+          type: boolean
+          example: true
+
+    Dignity:
+      type: object
+      additionalProperties: false
+      required:
+        [body, constellation, domicile_ruler, exaltation_ruler,
+         in_domicile, in_exaltation]
+      description: >-
+        Traditional dignity status of one body in its true constellation
+        (SPEC §3.5.4 / Q3). Rulers are null when the constellation has no
+        traditional domicile/exaltation (Ophiuchus; any non-traditional
+        constellation). Triplicity/term/face are out of scope in v1. Emitted
+        aligned with bodies; no Chiron dignity when Chiron is out of
+        coverage (SPEC §5, see ChartResponse.chiron_unavailable_reason).
+      properties:
+        body:
+          $ref: "#/components/schemas/BodyName"
+        constellation:
+          $ref: "#/components/schemas/ConstellationName"
+        domicile_ruler:
+          anyOf:
+            - $ref: "#/components/schemas/BodyName"
+            - type: "null"
+          example: mars
+        exaltation_ruler:
+          anyOf:
+            - $ref: "#/components/schemas/BodyName"
+            - type: "null"
+          example: sun
+        in_domicile:
+          type: boolean
+          description: body == domicile_ruler of its constellation.
+          example: false
+        in_exaltation:
+          type: boolean
+          description: body == exaltation_ruler of its constellation.
+          example: false
+
+    ConstellationSector:
+      type: object
+      additionalProperties: false
+      required: [constellation, start_longitude, span_degrees]
+      description: >-
+        One wheel sector for the chart's year (SPEC §7): the ecliptic
+        longitude at which the Sun enters the constellation, and the span to
+        the next sector. Added beyond the SPEC §6 Chart draft because the
+        wheel cannot be drawn from the draft fields alone. Sectors are the
+        UTC year of the resolved birth instant, listed in zodiacal order
+        from Aries. span_degrees is null only for Sagittarius in year 2649
+        (the next boundary, the Capricornus-2650 ingress, ~Jan 20, 2650,
+        lies beyond supported coverage (≤ 2649-12-31 23:59 UTC) even
+        though the DE440 kernel runs to 2650-01-25 — never extrapolated).
+        Capricornus in year 2649 is not null: its span ends at the
+        Aquarius-2649 boundary (Feb 2649), in range.
+      properties:
+        constellation:
+          $ref: "#/components/schemas/EclipticConstellation"
+        start_longitude:
+          $ref: "#/components/schemas/Longitude"
+        span_degrees:
+          anyOf:
+            - type: number
+              minimum: 0
+              maximum: 360
+            - type: "null"
+          example: 44.6
+
+    ChartResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [birth, house_system, bodies, chiron_unavailable_reason, angles,
+         houses, aspects, dignities, constellation_sectors, meta]
+      description: >-
+        Natal chart (SPEC §6). Arrays are complete and ordered: bodies and
+        dignities in BodyName order — the 11 DE440 bodies always, plus
+        Chiron (12th, last) iff the resolved instant is within its vendored
+        coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC
+        (SPEC §5, §6.1-11); when Chiron is
+        absent, chiron_unavailable_reason explains why and no Chiron
+        dignity or aspect is emitted either. Houses 1..12 ascending;
+        constellation_sectors in zodiacal order (exactly 13).
+      properties:
+        birth:
+          $ref: "#/components/schemas/ResolvedBirth"
+        house_system:
+          $ref: "#/components/schemas/HouseSystem"
+        bodies:
+          type: array
+          minItems: 11
+          maxItems: 12
+          description: >-
+            11 entries always; a 12th (chiron, last) iff in coverage. The UI
+            renders an explicit unavailable placeholder row for Chiron when
+            chiron_unavailable_reason is non-null — position fields are never
+            null placeholders.
+          items:
+            $ref: "#/components/schemas/BodyPosition"
+        chiron_unavailable_reason:
+          anyOf:
+            - $ref: "#/components/schemas/ChironUnavailableReason"
+            - type: "null"
+          description: >-
+            Non-null iff Chiron is absent from bodies (resolved instant
+            outside the exact table instants
+            1600-01-01 00:00 → 2500-12-31 00:00 UTC). Null iff a chiron
+            BodyPosition is present.
+          example: null
+        angles:
+          $ref: "#/components/schemas/Angles"
+        houses:
+          type: array
+          minItems: 12
+          maxItems: 12
+          items:
+            $ref: "#/components/schemas/HouseCusp"
+        aspects:
+          type: array
+          items:
+            $ref: "#/components/schemas/Aspect"
+        dignities:
+          type: array
+          minItems: 11
+          maxItems: 12
+          description: Aligned 1:1 with bodies (Chiron dignity present iff its BodyPosition is; see chiron_unavailable_reason).
+          items:
+            $ref: "#/components/schemas/Dignity"
+        constellation_sectors:
+          type: array
+          minItems: 13
+          maxItems: 13
+          items:
+            $ref: "#/components/schemas/ConstellationSector"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    # ---------------------------------------------------------------- ingress
+
+    IngressEntry:
+      type: object
+      additionalProperties: false
+      required:
+        [constellation, ingress_utc, ingress_local, delta_t,
+         duration_seconds, duration_days, duration_hms]
+      description: >-
+        Sun ingress into one ecliptic constellation (SPEC §3.4).
+        duration_hms format is "<d>d HH:MM:SS>" with HH in 00..23
+        (e.g. "17d 05:23:41"); duration_days = duration_seconds / 86400.
+        Duration fields are null only when the next ingress lies beyond the
+        supported range — at bound 2649, only Sagittarius-2649 (the last,
+        December entry): its duration ends at the Capricornus-2650 ingress
+        (~Jan 20, 2650), beyond supported coverage (≤ 2649-12-31 23:59 UTC)
+        even though the DE440 kernel runs to 2650-01-25 — never
+        extrapolated. Capricornus-2649 is not null: its next ingress is
+        Aquarius-2649 (Feb 2649), in range.
+      properties:
+        constellation:
+          $ref: "#/components/schemas/EclipticConstellation"
+        ingress_utc:
+          type: string
+          format: date-time
+          description: Ingress instant in UTC.
+          example: "2026-03-20T14:46:00Z"
+        ingress_local:
+          anyOf:
+            - type: string
+              format: date-time
+            - type: "null"
+          description: Same instant rendered in the requested tz (with offset); null when tz was omitted.
+          example: "2026-03-20T11:46:00-03:00"
+        delta_t:
+          type: number
+          description: ΔT = TT − UT1 in seconds, as computed by Skyfield's built-in delta_t model, at this ingress instant (authoritative; response meta.delta_t is at computed_at); not TT − UTC.
+          example: 69.2
+        duration_seconds:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+          example: 2592000
+        duration_days:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+          example: 30.0
+        duration_hms:
+          anyOf:
+            - type: string
+              pattern: '^\d+d \d{2}:\d{2}:\d{2}$'
+            - type: "null"
+          example: "7d 22:14:03"
+
+    IngressResponse:
+      type: object
+      additionalProperties: false
+      required: [year, ingresses, meta]
+      properties:
+        year:
+          type: integer
+          minimum: 1550
+          maximum: 2649
+          example: 2026
+        ingresses:
+          type: array
+          minItems: 13
+          maxItems: 13
+          description: Chronological ascending by ingress_utc.
+          items:
+            $ref: "#/components/schemas/IngressEntry"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    # ------------------------------------------------------------ constellations
+
+    ConstellationInfo:
+      type: object
+      additionalProperties: false
+      required: [name, order, glyph, abbreviation, domicile_ruler, exaltation_ruler]
+      properties:
+        name:
+          $ref: "#/components/schemas/EclipticConstellation"
+        order:
+          type: integer
+          minimum: 0
+          maximum: 12
+          description: Zodiacal order starting at Aries (wheel drawing order).
+          example: 8
+        glyph:
+          type: string
+          minLength: 1
+          description: Unicode zodiac glyph (language-independent wheel label).
+          example: "⛎"
+        abbreviation:
+          type: string
+          description: IAU three-letter abbreviation.
+          example: Oph
+        domicile_ruler:
+          anyOf:
+            - $ref: "#/components/schemas/BodyName"
+            - type: "null"
+          description: Traditional domicile ruler; null = none (Ophiuchus, Q3).
+          example: null
+        exaltation_ruler:
+          anyOf:
+            - $ref: "#/components/schemas/BodyName"
+            - type: "null"
+          description: Traditional exaltation ruler of the constellation; null when none.
+          example: null
+
+    ConstellationsResponse:
+      type: object
+      additionalProperties: false
+      required: [constellations, boundary_dataset_frame, boundary_dataset_source, meta]
+      description: >-
+        Exactly the 13 ecliptic constellations in zodiacal order.
+        boundary_dataset_* describe the classification dataset (SPEC §3.1),
+        distinct from meta.frame which describes returned longitudes.
+      properties:
+        constellations:
+          type: array
+          minItems: 13
+          maxItems: 13
+          items:
+            $ref: "#/components/schemas/ConstellationInfo"
+        boundary_dataset_frame:
+          type: string
+          enum: [B1875]
+          example: B1875
+        boundary_dataset_source:
+          type: string
+          description: Provenance label for the vendored boundary dataset (SPEC §5.1).
+          example: IAU 1930 Delporte boundaries via VizieR VI/49 (Bill Gray constbnd.dat, B1875 rendition)
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    # -------------------------------------------------------------- capabilities
+
+    CapabilitiesResponse:
+      type: object
+      additionalProperties: false
+      required:
+        [supported_year_min, supported_year_max, chiron_coverage_min_year,
+         chiron_coverage_max_year, house_systems, bodies,
+         ecliptic_constellations, aspect_orbs, meta]
+      description: >-
+        Discovery document for UI controls (SPEC §7). Lists mirror the
+        enums; the year bounds mirror the IngressResponse/parameter limits
+        (supported years 1550-2649; the vendored DE440 kernel ends
+        2650-01-25 UTC, so 2649 is the last full supported year).
+        chiron_coverage_* is the vendored Chiron table span at UTC-year
+        granularity (SPEC §5, §6.1-11) so the UI can anticipate the
+        chiron_unavailable_reason placeholder; the authoritative coverage
+        bound is instant-level (see the chiron_coverage_* fields).
+      properties:
+        supported_year_min:
+          type: integer
+          minimum: 1550
+          maximum: 1550
+          example: 1550
+        supported_year_max:
+          type: integer
+          minimum: 2649
+          maximum: 2649
+          example: 2649
+        chiron_coverage_min_year:
+          type: integer
+          minimum: 1600
+          maximum: 1600
+          description: >-
+            First UTC year of vendored Chiron table coverage, at
+            client-facing year granularity (SPEC §5, §6.1-11). The exact
+            coverage bound is 1600-01-01 00:00 UTC; the loader enforces
+            that exact instant and never extrapolates before it.
+          example: 1600
+        chiron_coverage_max_year:
+          type: integer
+          minimum: 2500
+          maximum: 2500
+          description: >-
+            Last UTC year of vendored Chiron table coverage, at
+            client-facing year granularity (SPEC §5, §6.1-11). The exact
+            coverage bound is 2500-12-31 00:00 UTC — instants in year 2500
+            after that bound are outside coverage; the loader enforces
+            that exact instant and never extrapolates beyond it.
+          example: 2500
+        house_systems:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/HouseSystem"
+        bodies:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/BodyName"
+        ecliptic_constellations:
+          type: array
+          minItems: 13
+          maxItems: 13
+          items:
+            $ref: "#/components/schemas/EclipticConstellation"
+        aspect_orbs:
+          $ref: "#/components/schemas/AspectOrbs"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    # ----------------------------------------------------------------- geocode
+
+    GeocodeResult:
+      type: object
+      additionalProperties: false
+      required: [formatted_address, latitude, longitude, place_id, types]
+      description: One provider result normalized for the frontend. Never persisted server-side (Q8).
+      properties:
+        formatted_address:
+          type: string
+          example: Av. Paulista, Bela Vista, Sao Paulo - SP, Brazil
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+          example: -23.5614
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+          example: -46.6559
+        place_id:
+          type: string
+          description: Provider place identifier (display/dedup only; not stored server-side).
+          example: ChIJN1t_tDeuEmsRUsoyG83frY4
+        types:
+          type: array
+          items:
+            type: string
+          description: Provider result types (e.g. locality, political) for optional filtering.
+          example: [locality, political]
+
+    GeocodeResponse:
+      type: object
+      additionalProperties: false
+      required: [results, meta]
+      properties:
+        results:
+          type: array
+          description: May be empty (no match) — UI falls back to manual lat/lon (SPEC §3.6).
+          items:
+            $ref: "#/components/schemas/GeocodeResult"
+        meta:
+          $ref: "#/components/schemas/Meta"
+
+    # ------------------------------------------------------------------- misc
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+          example: ok
+
+    ValidationErrorDetail:
+      type: object
+      additionalProperties: false
+      required: [loc, msg, type]
+      description: >-
+        One field-level error in the FastAPI/Pydantic v2 shape the adapter
+        returns verbatim. `loc` is a path of field names/indices rooted at
+        "body"/"query". `input` is the offending JSON value (any type,
+        omitted by some error kinds); `ctx` carries machine extras such as
+        bounds when present.
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+          example: [body, birth, latitude]
+        msg:
+          type: string
+          example: "Input should be greater than or equal to -90"
+        type:
+          type: string
+          example: greater_than_equal
+        input:
+          description: The offending input value as received (any JSON value).
+          example: -91.5
+        ctx:
+          type: object
+          additionalProperties: true
+          description: Optional error context (e.g. ge/le bounds) when the validator provides it.
+          example: {ge: -90}
+        url:
+          type: string
+          description: Pydantic error-documentation URL when the adapter passes errors() through verbatim.
+          example: "https://errors.pydantic.dev/2.11/v/greater_than_equal"
+
+    ValidationErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [detail]
+      properties:
+        detail:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/ValidationErrorDetail"
+
+    ApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [detail, code]
+      description: >-
+        Coded semantic/upstream/internal error. The frontend MUST branch on
+        `code` for localized copy; `detail` is an English fallback.
+        supported_year_min/max are present only for code year_out_of_range.
+        Semantic chart/ingress rejections use status 400; schema failures
+        use 422 ValidationErrorResponse; upstream_unavailable uses 502;
+        internal_error uses 500.
+      properties:
+        detail:
+          type: string
+          example: "Year out of supported range 1550-2649"
+        code:
+          $ref: "#/components/schemas/ApiErrorCode"
+        supported_year_min:
+          type: integer
+          example: 1550
+        supported_year_max:
+          type: integer
+          example: 2649

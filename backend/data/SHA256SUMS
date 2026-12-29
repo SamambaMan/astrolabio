@@ -1,0 +1,4 @@
+# sha256 pins for vendored data (SPEC §10.6)
+d2cee203085e0508faeb7a81f0cdb3dc0e49baa6190047806f05ce2226201154  chiron.csv
+409a1496dfc6b3ef2a407bcfebb98f573a5d3f750aaa4d48508b842a9913be30  constbnd.dat
+a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5  de440.bsp

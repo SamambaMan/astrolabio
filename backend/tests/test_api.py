@@ -1,0 +1,728 @@
+"""FastAPI adapter contract-shape tests (all six endpoints)."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from astrolabio.api.app import create_app
+from astrolabio.api.geocode import GeocodeUpstreamError, GoogleGeocoder
+from astrolabio.api.settings import Settings
+from astrolabio.ephemeris import delta_t_at
+
+META_KEYS = {"frame", "delta_t", "ephemeris_mode", "computed_at"}
+BIRTH_KEYS = {
+    "datetime_local",
+    "tz",
+    "utc_offset_seconds",
+    "utc_datetime",
+    "latitude",
+    "longitude",
+    "altitude_m",
+    "ambiguous",
+    "nonexistent",
+}
+BODY_KEYS = {
+    "name",
+    "longitude",
+    "latitude",
+    "speed",
+    "constellation",
+    "degree_in_constellation",
+    "retrograde",
+    "house",
+}
+ASPECT_KEYS = {"body_a", "body_b", "type", "angle", "separation", "orb", "applying"}
+DIGNITY_KEYS = {
+    "body",
+    "constellation",
+    "domicile_ruler",
+    "exaltation_ruler",
+    "in_domicile",
+    "in_exaltation",
+}
+SECTOR_KEYS = {"constellation", "start_longitude", "span_degrees"}
+
+
+def _chart_payload(
+    datetime_local: str = "2026-11-01T01:30:00",
+    tz: str | None = "America/New_York",
+    utc_offset_seconds: int | None = None,
+    house_system: str | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    birth: dict[str, Any] = {
+        "datetime_local": datetime_local,
+        "latitude": 40.7128,
+        "longitude": -74.006,
+        "altitude_m": 10,
+    }
+    if tz is not None:
+        birth["tz"] = tz
+    if utc_offset_seconds is not None:
+        birth["utc_offset_seconds"] = utc_offset_seconds
+    birth.update(extra)
+    payload: dict[str, Any] = {"birth": birth}
+    if house_system is not None:
+        payload["house_system"] = house_system
+    return payload
+
+
+def _assert_meta(meta: dict[str, Any], *, chart: bool = False) -> None:
+    assert set(meta) >= META_KEYS
+    assert meta["frame"] == "ecliptic_of_date"
+    assert meta["ephemeris_mode"] == "de440_apparent"
+    assert isinstance(meta["delta_t"], (int, float))
+    datetime.fromisoformat(meta["computed_at"].replace("Z", "+00:00"))
+    if chart:
+        assert set(meta) == META_KEYS | {"aspect_orbs"}
+        assert meta["aspect_orbs"] == {
+            "conjunction": 8.0,
+            "sextile": 4.0,
+            "square": 6.0,
+            "trine": 6.0,
+            "opposition": 8.0,
+        }
+    else:
+        assert set(meta) == META_KEYS
+
+
+def _assert_error(body: dict[str, Any], code: str) -> None:
+    assert body["code"] == code
+    assert isinstance(body["detail"], str)
+    assert "meta" not in body
+
+
+def test_healthz_is_dependency_free_and_carries_no_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        from fastapi.testclient import TestClient
+
+    def _explode(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("healthz touched ephemeris/data services")
+
+    monkeypatch.setattr(
+        "astrolabio.ephemeris.Ephemeris.__init__", _explode, raising=True
+    )
+    app = create_app(
+        Settings(_env_file=None, google_geocoder_api_key=None),  # type: ignore[call-arg]
+        data_dir=tmp_path / "missing-data",
+    )
+    with TestClient(app) as fresh:
+        response = fresh.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_capabilities_contract_shape(client: Any) -> None:
+    response = client.get("/api/capabilities")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {
+        "supported_year_min",
+        "supported_year_max",
+        "chiron_coverage_min_year",
+        "chiron_coverage_max_year",
+        "house_systems",
+        "bodies",
+        "ecliptic_constellations",
+        "aspect_orbs",
+        "meta",
+    }
+    assert body["supported_year_min"] == 1550
+    assert body["supported_year_max"] == 2649
+    assert body["chiron_coverage_min_year"] == 1600
+    assert body["chiron_coverage_max_year"] == 2500
+    assert body["house_systems"] == [
+        "placidus",
+        "koch",
+        "regiomontanus",
+        "campanus",
+        "equal",
+    ]
+    assert body["bodies"] == [
+        "sun",
+        "moon",
+        "mercury",
+        "venus",
+        "mars",
+        "jupiter",
+        "saturn",
+        "uranus",
+        "neptune",
+        "pluto",
+        "true_node",
+        "chiron",
+    ]
+    assert len(body["ecliptic_constellations"]) == 13
+    _assert_meta(body["meta"])
+
+
+def test_constellations_contract_shape(client: Any) -> None:
+    response = client.get("/api/constellations")
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {
+        "constellations",
+        "boundary_dataset_frame",
+        "boundary_dataset_source",
+        "meta",
+    }
+    assert body["boundary_dataset_frame"] == "B1875"
+    assert "constbnd" in body["boundary_dataset_source"]
+    assert len(body["constellations"]) == 13
+    for order, info in enumerate(body["constellations"]):
+        assert set(info) == {
+            "name",
+            "order",
+            "glyph",
+            "abbreviation",
+            "domicile_ruler",
+            "exaltation_ruler",
+        }
+        assert info["order"] == order
+        assert info["glyph"]
+        assert info["abbreviation"]
+    by_name = {info["name"]: info for info in body["constellations"]}
+    assert by_name["ophiuchus"]["domicile_ruler"] is None
+    assert by_name["ophiuchus"]["exaltation_ruler"] is None
+    assert by_name["aries"]["domicile_ruler"] == "mars"
+    assert by_name["aries"]["exaltation_ruler"] == "sun"
+    assert by_name["pisces"]["exaltation_ruler"] == "venus"
+    _assert_meta(body["meta"])
+
+
+def test_ingress_2026_shape_and_tz_rendering(client: Any) -> None:
+    response = client.get("/api/ingress", params={"year": 2026})
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {"year", "ingresses", "meta"}
+    _assert_meta(body["meta"])
+    ingresses = body["ingresses"]
+    assert len(ingresses) == 13
+    instants = [entry["ingress_utc"] for entry in ingresses]
+    assert instants == sorted(instants)
+    for entry in ingresses:
+        assert set(entry) == {
+            "constellation",
+            "ingress_utc",
+            "ingress_local",
+            "delta_t",
+            "duration_seconds",
+            "duration_days",
+            "duration_hms",
+        }
+        assert entry["ingress_local"] is None
+        assert entry["duration_seconds"] > 0
+        assert entry["duration_days"] == pytest.approx(
+            entry["duration_seconds"] / 86400.0
+        )
+        assert entry["duration_hms"] is not None
+        assert re.match(r"^\d+d \d{2}:\d{2}:\d{2}$", entry["duration_hms"])
+
+    with_tz = client.get(
+        "/api/ingress", params={"year": 2026, "tz": "America/Sao_Paulo"}
+    )
+    assert with_tz.status_code == 200
+    first = with_tz.json()["ingresses"][0]
+    assert first["ingress_local"] is not None
+    assert first["ingress_local"].endswith("-03:00")
+
+
+def test_ingress_2649_sagittarius_only_null(client: Any) -> None:
+    response = client.get("/api/ingress", params={"year": 2649})
+    assert response.status_code == 200
+    ingresses = response.json()["ingresses"]
+    assert len(ingresses) == 13
+    assert ingresses[0]["constellation"] == "capricornus"
+    assert ingresses[-1]["constellation"] == "sagittarius"
+    nulls = [entry for entry in ingresses if entry["duration_seconds"] is None]
+    assert len(nulls) == 1
+    assert nulls[0]["constellation"] == "sagittarius"
+    assert nulls[0]["duration_days"] is None
+    assert nulls[0]["duration_hms"] is None
+    for entry in ingresses[:-1]:
+        assert entry["duration_seconds"] is not None
+        assert entry["duration_days"] is not None
+        assert entry["duration_hms"] is not None
+    assert ingresses[0]["duration_seconds"] is not None  # Capricornus NOT null
+
+
+def test_ingress_validation_and_timezone_errors(client: Any) -> None:
+    unknown_tz = client.get("/api/ingress", params={"year": 2026, "tz": "Nope/Zone"})
+    assert unknown_tz.status_code == 400
+    _assert_error(unknown_tz.json(), "invalid_timezone")
+
+    for params in ({}, {"year": 1549}, {"year": 2650}, {"year": "abc"}):
+        bad = client.get("/api/ingress", params=params)  # type: ignore[arg-type]
+        assert bad.status_code == 422
+        body = bad.json()
+        assert isinstance(body["detail"], list) and body["detail"]
+        issue = body["detail"][0]
+        assert {"loc", "msg", "type"} <= set(issue)
+        assert issue["loc"][0] == "query"
+
+    empty_tz = client.get("/api/ingress", params={"year": 2026, "tz": ""})
+    assert empty_tz.status_code == 422
+
+
+def test_chart_response_contract_shape(client: Any) -> None:
+    response = client.post("/api/chart", json=_chart_payload())
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == {
+        "birth",
+        "house_system",
+        "bodies",
+        "chiron_unavailable_reason",
+        "angles",
+        "houses",
+        "aspects",
+        "dignities",
+        "constellation_sectors",
+        "meta",
+    }
+    assert body["house_system"] == "placidus"
+    assert body["chiron_unavailable_reason"] is None
+    assert set(body["birth"]) == BIRTH_KEYS
+    assert body["birth"]["ambiguous"] is True
+    assert body["birth"]["nonexistent"] is False
+    assert body["birth"]["utc_offset_seconds"] == -14400
+    assert body["birth"]["utc_datetime"] == "2026-11-01T05:30:00Z"
+    assert len(body["bodies"]) == 12
+    assert [b["name"] for b in body["bodies"]] == [
+        "sun",
+        "moon",
+        "mercury",
+        "venus",
+        "mars",
+        "jupiter",
+        "saturn",
+        "uranus",
+        "neptune",
+        "pluto",
+        "true_node",
+        "chiron",
+    ]
+    for position in body["bodies"]:
+        assert set(position) == BODY_KEYS
+        assert 0.0 <= position["longitude"] < 360.0
+        assert -90.0 <= position["latitude"] <= 90.0
+        assert 1 <= position["house"] <= 12
+        assert position["retrograde"] == (position["speed"] < 0.0)
+    assert set(body["angles"]) == {"asc", "mc"}
+    assert len(body["houses"]) == 12
+    for index, house in enumerate(body["houses"], start=1):
+        assert set(house) == {
+            "house",
+            "cusp_longitude",
+            "constellation",
+            "ruler",
+        }
+        assert house["house"] == index
+    for aspect in body["aspects"]:
+        assert set(aspect) == ASPECT_KEYS
+        assert aspect["angle"] in (0, 60, 90, 120, 180)
+        assert 0.0 <= aspect["separation"] <= 180.0
+    assert len(body["dignities"]) == 12
+    for dignity in body["dignities"]:
+        assert set(dignity) == DIGNITY_KEYS
+    assert len(body["constellation_sectors"]) == 13
+    for sector in body["constellation_sectors"]:
+        assert set(sector) == SECTOR_KEYS
+        assert 0.0 <= sector["start_longitude"] < 360.0
+        if sector["span_degrees"] is not None:
+            assert 0.0 <= sector["span_degrees"] <= 360.0
+    _assert_meta(body["meta"], chart=True)
+    # Chart meta.delta_t is evaluated at the resolved birth instant.
+    birth_instant = datetime.fromisoformat(
+        body["birth"]["utc_datetime"].replace("Z", "+00:00")
+    )
+    assert body["meta"]["delta_t"] == pytest.approx(delta_t_at(birth_instant), abs=1e-9)
+
+
+def test_chart_dst_flags_and_offsets(client: Any) -> None:
+    later = client.post(
+        "/api/chart",
+        json=_chart_payload(offset_preference="later"),
+    )
+    assert later.status_code == 200
+    birth = later.json()["birth"]
+    assert birth["ambiguous"] is True
+    assert birth["utc_offset_seconds"] == -18000
+    assert birth["utc_datetime"] == "2026-11-01T06:30:00Z"
+
+    gap = client.post(
+        "/api/chart",
+        json=_chart_payload(datetime_local="2026-03-08T02:30:00"),
+    )
+    assert gap.status_code == 200
+    birth = gap.json()["birth"]
+    assert birth["nonexistent"] is True
+    assert birth["ambiguous"] is False
+    assert birth["utc_offset_seconds"] == -18000
+    assert birth["utc_datetime"] == "2026-03-08T07:30:00Z"
+
+    gap_later = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            datetime_local="2026-03-08T02:30:00", offset_preference="later"
+        ),
+    )
+    assert gap_later.status_code == 200
+    assert gap_later.json()["birth"]["utc_offset_seconds"] == -14400
+
+    fixed = client.post(
+        "/api/chart",
+        json=_chart_payload(tz=None, utc_offset_seconds=-11188),
+    )
+    assert fixed.status_code == 200
+    birth = fixed.json()["birth"]
+    assert birth["tz"] is None
+    assert birth["utc_offset_seconds"] == -11188
+    assert birth["ambiguous"] is False
+    assert birth["nonexistent"] is False
+
+
+def test_chart_house_system_selection_and_default(client: Any) -> None:
+    default = client.post("/api/chart", json=_chart_payload())
+    assert default.json()["house_system"] == "placidus"
+    for system in ("placidus", "koch", "regiomontanus", "campanus", "equal"):
+        response = client.post("/api/chart", json=_chart_payload(house_system=system))
+        assert response.status_code == 200
+        assert response.json()["house_system"] == system
+        assert len(response.json()["houses"]) == 12
+    equal = client.post("/api/chart", json=_chart_payload(house_system="equal")).json()
+    assert equal["houses"][9]["cusp_longitude"] != pytest.approx(equal["angles"]["mc"])
+    plain = client.post("/api/chart", json=_chart_payload()).json()
+    assert plain["houses"][9]["cusp_longitude"] == pytest.approx(plain["angles"]["mc"])
+
+
+def test_chart_validation_errors(client: Any) -> None:
+    cases = [
+        _chart_payload(datetime_local="2026-02-30T00:00:00"),
+        _chart_payload(latitude=91),
+        _chart_payload(longitude=181),
+        _chart_payload(house_system="whole_sign"),
+        _chart_payload(tz="UTC", utc_offset_seconds=0),
+        {
+            "birth": {
+                "datetime_local": "2026-01-01T00:00:00",
+                "latitude": 0,
+                "longitude": 0,
+            }
+        },
+        _chart_payload(utc_offset_seconds=50401, tz=None),
+    ]
+    for payload in cases:
+        response = client.post("/api/chart", json=payload)
+        assert response.status_code == 422, payload
+        body = response.json()
+        assert isinstance(body["detail"], list) and body["detail"]
+        assert "meta" not in body
+
+
+def test_chart_semantic_errors(client: Any) -> None:
+    bad_tz = client.post("/api/chart", json=_chart_payload(tz="Not/AZone"))
+    assert bad_tz.status_code == 400
+    _assert_error(bad_tz.json(), "invalid_timezone")
+
+    for payload in (
+        _chart_payload(datetime_local="2650-01-01T00:00:00", tz="UTC"),
+        _chart_payload(datetime_local="1549-12-31T23:59:59", tz="UTC"),
+        # Local 2649-12-31 23:59:59 in UTC-11 resolves to 2650 UTC.
+        _chart_payload(datetime_local="2649-12-31T23:59:59", tz="Pacific/Midway"),
+    ):
+        response = client.post("/api/chart", json=payload)
+        assert response.status_code == 400
+        body = response.json()
+        _assert_error(body, "year_out_of_range")
+        assert body["supported_year_min"] == 1550
+        assert body["supported_year_max"] == 2649
+
+
+def test_chart_2649_instant_and_sectors(client: Any) -> None:
+    response = client.post(
+        "/api/chart",
+        json=_chart_payload(datetime_local="2649-12-31T23:59:59", tz="UTC"),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    sectors = body["constellation_sectors"]
+    assert len(sectors) == 13
+    nulls = [sector for sector in sectors if sector["span_degrees"] is None]
+    assert len(nulls) == 1
+    assert nulls[0]["constellation"] == "sagittarius"
+    capricornus = next(
+        sector for sector in sectors if sector["constellation"] == "capricornus"
+    )
+    assert capricornus["span_degrees"] is not None
+    assert body["birth"]["utc_datetime"] == "2649-12-31T23:59:59Z"
+
+
+def test_chart_chiron_coverage_edges(client: Any) -> None:
+    inside_start = client.post(
+        "/api/chart",
+        json=_chart_payload(datetime_local="1600-01-01T00:00:00", tz="UTC"),
+    )
+    assert inside_start.status_code == 200
+    body = inside_start.json()
+    assert body["chiron_unavailable_reason"] is None
+    assert len(body["bodies"]) == 12
+    assert body["bodies"][-1]["name"] == "chiron"
+    assert len(body["dignities"]) == 12
+
+    outside_start = client.post(
+        "/api/chart",
+        json=_chart_payload(datetime_local="1599-12-31T23:59:59", tz="UTC"),
+    )
+    assert outside_start.status_code == 200
+    body = outside_start.json()
+    assert body["chiron_unavailable_reason"] == "outside_chiron_coverage"
+    assert len(body["bodies"]) == 11
+    assert len(body["dignities"]) == 11
+    assert all(
+        a["body_a"] != "chiron" and a["body_b"] != "chiron" for a in body["aspects"]
+    )
+
+    inside_end = client.post(
+        "/api/chart",
+        json=_chart_payload(datetime_local="2500-12-31T00:00:00", tz="UTC"),
+    )
+    assert inside_end.status_code == 200
+    assert inside_end.json()["chiron_unavailable_reason"] is None
+    assert len(inside_end.json()["bodies"]) == 12
+
+    outside_end = client.post(
+        "/api/chart",
+        json=_chart_payload(datetime_local="2500-12-31T00:00:01", tz="UTC"),
+    )
+    assert outside_end.status_code == 200
+    assert outside_end.json()["chiron_unavailable_reason"] == "outside_chiron_coverage"
+    assert len(outside_end.json()["bodies"]) == 11
+
+
+def test_geocode_endpoint_missing_key_is_502_with_no_store(client: Any) -> None:
+    response = client.get("/api/geocode", params={"address": "Sao Paulo"})
+    assert response.status_code == 502
+    body = response.json()
+    _assert_error(body, "upstream_unavailable")
+    assert "key" not in body["detail"].lower()
+    assert response.headers.get("cache-control") == "no-store"
+
+
+def test_geocode_endpoint_validation(client: Any) -> None:
+    for params in (
+        {},
+        {"address": ""},
+        {"address": "   "},
+        {"address": "x" * 257},
+        {"address": "ok", "language": "bad lang"},
+        {"address": "ok", "language": "x"},
+    ):
+        response = client.get("/api/geocode", params=params)
+        assert response.status_code == 422, params
+        body = response.json()
+        assert isinstance(body["detail"], list) and body["detail"]
+        assert {"loc", "msg", "type"} <= set(body["detail"][0])
+
+
+def test_geocode_endpoint_with_fake_provider(make_client: Any) -> None:
+    seen_urls: list[str] = []
+
+    def transport(url: str, timeout: float) -> bytes:
+        seen_urls.append(url)
+        assert timeout == 5.0
+        if "ZeroResults" in url:
+            return b'{"status":"ZERO_RESULTS","results":[]}'
+        if "BadKey" in url:
+            return b'{"status":"REQUEST_DENIED","error_message":"secret key bad"}'
+        if "Boom" in url:
+            raise TimeoutError("upstream timed out with key=FAKEKEY")
+        return (
+            b'{"status":"OK","results":[{"formatted_address":'
+            b'"Av. Paulista, Sao Paulo", "geometry":{"location":'
+            b'{"lat":-23.5614,"lng":-46.6559}}, "place_id":"place1",'
+            b'"types":["street_address"]}]}'
+        )
+
+    geocoder = GoogleGeocoder("FAKEKEY", transport=transport)
+    client = make_client(geocoder=geocoder)
+    ok = client.get(
+        "/api/geocode",
+        params={"address": "  Avenida Paulista, Sao Paulo  ", "language": "pt-BR"},
+    )
+    assert ok.status_code == 200
+    assert ok.headers.get("cache-control") == "no-store"
+    body = ok.json()
+    assert set(body) == {"results", "meta"}
+    _assert_meta(body["meta"])
+    assert body["results"] == [
+        {
+            "formatted_address": "Av. Paulista, Sao Paulo",
+            "latitude": -23.5614,
+            "longitude": -46.6559,
+            "place_id": "place1",
+            "types": ["street_address"],
+        }
+    ]
+    assert seen_urls
+    assert "Avenida+Paulista" in seen_urls[0]
+    assert "language=pt-BR" in seen_urls[0]
+    assert "key=FAKEKEY" in seen_urls[0]
+    # Trimmed address must have been forwarded: no leading/trailing spaces.
+    assert "address=Avenida" in seen_urls[0]
+
+    empty = client.get("/api/geocode", params={"address": "ZeroResults"})
+    assert empty.status_code == 200
+    assert empty.json()["results"] == []
+    assert empty.headers.get("cache-control") == "no-store"
+
+    denied = client.get("/api/geocode", params={"address": "BadKey"})
+    assert denied.status_code == 502
+    assert denied.json() == {
+        "detail": "Geocoding service unavailable",
+        "code": "upstream_unavailable",
+    }
+    assert "secret" not in denied.text
+    assert "FAKEKEY" not in denied.text
+    assert denied.headers.get("cache-control") == "no-store"
+
+    timeout = client.get("/api/geocode", params={"address": "Boom"})
+    assert timeout.status_code == 502
+    assert "FAKEKEY" not in timeout.text
+    assert "timed out" not in timeout.text
+
+    # No caching/persistence: two identical queries hit the provider twice.
+    before = len(seen_urls)
+    assert (
+        client.get("/api/geocode", params={"address": "Sao Paulo"}).status_code == 200
+    )
+    assert (
+        client.get("/api/geocode", params={"address": "Sao Paulo"}).status_code == 200
+    )
+    assert len(seen_urls) == before + 2
+
+
+def test_geocode_rate_limit_and_upstream_error_unit() -> None:
+    now = [100.0]
+    calls = [0]
+
+    def transport(url: str, timeout: float) -> bytes:
+        calls[0] += 1
+        return b'{"status":"ZERO_RESULTS","results":[]}'
+
+    geocoder = GoogleGeocoder(
+        "KEY",
+        rate_limit_per_second=10.0,
+        transport=transport,
+        clock=lambda: now[0],
+    )
+    for _ in range(10):
+        assert geocoder.search("place") == []
+    with pytest.raises(GeocodeUpstreamError):
+        geocoder.search("place")
+    assert calls[0] == 10
+    now[0] += 0.5
+    assert geocoder.search("place") == []
+    assert calls[0] == 11
+
+    no_key = GoogleGeocoder(None, transport=transport)
+    with pytest.raises(GeocodeUpstreamError):
+        no_key.search("place")
+
+
+def test_static_frontend_serving_does_not_shadow_api(
+    tmp_path: Path, make_client: Any
+) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html><body>SPA</body></html>")
+    (dist / "assets" / "app.js").write_text("console.log('astrolabio');")
+    client = make_client(frontend_dist=dist)
+
+    root = client.get("/")
+    assert root.status_code == 200
+    assert "SPA" in root.text
+    asset = client.get("/assets/app.js")
+    assert asset.status_code == 200
+    assert "astrolabio" in asset.text
+    route = client.get("/some/client/route")
+    assert route.status_code == 200
+    assert "SPA" in route.text
+    # API routes are not shadowed by the SPA fallback.
+    cap = client.get("/api/capabilities")
+    assert cap.status_code == 200
+    assert cap.json()["supported_year_min"] == 1550
+    health = client.get("/healthz")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+    unknown_api = client.get("/api/does-not-exist")
+    assert unknown_api.status_code == 404
+    missing_asset = client.get("/assets/missing.js")
+    assert missing_asset.status_code == 200  # SPA fallback for non-file route
+
+
+def test_settings_reads_env_and_ignores_blank_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GOOGLE_GEOCODER_API_KEY", "  env-key  ")
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings.google_geocoder_api_key == "env-key"
+    monkeypatch.setenv("GOOGLE_GEOCODER_API_KEY", "   ")
+    settings_blank = Settings(_env_file=None)  # type: ignore[call-arg]
+    assert settings_blank.google_geocoder_api_key is None
+
+
+def test_static_meta_delta_t_is_evaluated_at_computed_at(client: Any) -> None:
+    body = client.get("/api/capabilities").json()
+    computed_at = datetime.fromisoformat(
+        body["meta"]["computed_at"].replace("Z", "+00:00")
+    )
+    assert body["meta"]["delta_t"] == pytest.approx(delta_t_at(computed_at), abs=1e-9)
+    ingress = client.get("/api/ingress", params={"year": 2026}).json()
+    computed_at_ingress = datetime.fromisoformat(
+        ingress["meta"]["computed_at"].replace("Z", "+00:00")
+    )
+    assert ingress["meta"]["delta_t"] == pytest.approx(
+        delta_t_at(computed_at_ingress), abs=1e-9
+    )
+    assert len({entry["delta_t"] for entry in ingress["ingresses"]}) > 1
+
+
+def test_internal_error_response_is_generic_and_has_no_meta(
+    make_client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from astrolabio.chart import ChartCalculator
+
+    def _boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("secret internal failure detail")
+
+    monkeypatch.setattr(ChartCalculator, "compute", _boom)
+    client = make_client(raise_server_exceptions=False)
+    response = client.post("/api/chart", json=_chart_payload())
+    assert response.status_code == 500
+    body = response.json()
+    assert body == {
+        "detail": "Internal server error",
+        "code": "internal_error",
+    }
+    assert "secret" not in response.text
+
+
+def test_ingress_local_preserves_subminute_lmt_offset(client: Any) -> None:
+    response = client.get(
+        "/api/ingress", params={"year": 1600, "tz": "America/Sao_Paulo"}
+    )
+    assert response.status_code == 200
+    local = response.json()["ingresses"][0]["ingress_local"]
+    assert local is not None
+    assert local.endswith("-03:06:28")

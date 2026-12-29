@@ -1,0 +1,88 @@
+@import 'tailwindcss';
+
+/*
+ * Astrolabio palette (SPEC §7, DECIDED): dark observatory theme only in v1 —
+ * near-black blue background, light text, gold/cyan accents. Tailwind v4
+ * CSS-first tokens; the wheel SVG uses these values through CSS variables /
+ * class names, while all wheel geometry lives in src/wheel/geometry.ts.
+ */
+@theme {
+  --color-night-950: #04070f;
+  --color-night-900: #070c18;
+  --color-night-850: #0a1120;
+  --color-night-800: #0d1628;
+  --color-night-700: #132038;
+  --color-night-600: #1b2d4d;
+  --color-night-500: #27406a;
+  --color-night-400: #3d5d8f;
+  --color-night-300: #6b88b4;
+  --color-night-200: #9db2d1;
+  --color-night-100: #d3deee;
+  --color-night-50: #eef3fa;
+
+  --color-gold-200: #f9e3b0;
+  --color-gold-300: #f6d68a;
+  --color-gold-400: #eec165;
+  --color-gold-500: #e0a83e;
+  --color-gold-600: #bd8627;
+  --color-gold-700: #8f631a;
+
+  --color-aurora-200: #b5f2f8;
+  --color-aurora-300: #8ee9f2;
+  --color-aurora-400: #55d6e6;
+  --color-aurora-500: #2bb8cc;
+  --color-aurora-600: #1e8fa3;
+
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-mono:
+    ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-night-950 font-sans text-night-100 antialiased;
+    background-image:
+      radial-gradient(1100px 700px at 75% -10%, rgb(43 184 204 / 0.1), transparent 62%),
+      radial-gradient(900px 640px at -5% 105%, rgb(224 168 62 / 0.07), transparent 60%);
+    background-attachment: fixed;
+  }
+
+  /* Accessibility floor (SPEC §7): visible keyboard focus everywhere. */
+  :focus-visible {
+    outline: 2px solid var(--color-gold-400);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgb(224 168 62 / 0.35);
+  }
+}
+
+@layer components {
+  /* SVG chart elements that are focusable for tooltip access keep a visible ring. */
+  .wheel-focusable {
+    outline: none;
+  }
+
+  .wheel-focusable:focus-visible {
+    outline: 2px solid var(--color-gold-400);
+    outline-offset: 3px;
+    border-radius: 9999px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

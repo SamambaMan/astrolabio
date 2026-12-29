@@ -1,0 +1,640 @@
+# ASTROLABIO — Product & Technical Specification
+
+**Status:** **APPROVED** (2026-12-29; changelog current at **v1.9** — see §12). Implementation in progress per §11 workflow; milestones 1–2 complete, deploy artifacts next.
+**Process:** Every change to this document is logged in §12. Decisions are marked `DECIDED`, proposals `PROPOSED`, unresolved items `OPEN` (see §9).
+
+---
+
+## 1. Vision & Accuracy Doctrine
+
+Astrolabio is an astronomically accurate natal chart tool. Its defining property:
+
+> **Every astronomical claim it makes is true of the real sky**, even when this contradicts the conventions of mainstream astrology software.
+
+### 1.1 What we deviate from (deliberately)
+
+| Mainstream astrology convention | Astrolabio |
+|---|---|
+| Zodiac = 12 equal 30° segments (tropical) or 12 equal segments from a star (sidereal + ayanāṃśa) | Zodiac = **13 real IAU constellations** along the ecliptic, with their **real, unequal, year-varying boundaries and durations** |
+| Ophiuchus ignored | Ophiuchus included (Sun transits ≈ Nov 29 – Dec 18) |
+| Sign boundaries at fixed 0°, 30°, 60°, … | Sign boundaries = real constellation boundary crossings on the ecliptic, recomputed per year |
+| Static tabulated dates | Ingress dates computed live from the ephemeris (they shift yearly due to apsidal precession) |
+
+### 1.2 What we keep (deliberately)
+
+- **Houses** — horizon-based divisions of the local sky; they are already astronomical (no zodiac convention involved).
+- **Aspects** — angular separations between bodies; pure geometry on the ecliptic, no convention involved.
+- **Dignities** — a mapping layer over the constellations (see Q3, §9).
+
+These are computed on real ephemeris positions and real geometry. We only reject the parts that are *arbitrary conventions*, not the parts that are *mathematics*.
+
+### 1.3 Accuracy doctrine
+
+1. **Newest JPL solution:** positions come from **Skyfield + JPL DE440** — a newer, strictly more accurate ephemeris than the DE431 basis of professional astrology software (sub-arcsecond class).
+2. **Frame consistency is mandatory.** Any coordinate comparison (Sun vs. constellation boundary) must happen in a *single* reference frame/epoch — mixing epochs is the classic silent bug in this domain (error up to ~1.4°/century of RA, i.e. degrees over decades). See §3.1.
+3. **Time is rigorous:** all computations in Terrestrial Time (TT); conversions from UTC via Skyfield's ΔT model. Ingress instants are reported in the user's wall-clock zone.
+4. **Precision budget** (see §4): positions to arcsecond class; ingress instants to ≤ 1 minute; durations to ≤ 1 minute.
+5. **Independent verification:** every result cross-checked against a second, independent implementation (Swiss Ephemeris via pyswisseph — dev/CI only) and against published astronomical sources where available.
+
+---
+
+## 2. Definitions & Terminology
+
+| Term | Definition used in this project |
+|---|---|
+| **Body / point** | Sun, Moon, planets, lunar node — anything with a computed ecliptic position. |
+| **Position (λ, β)** | Geocentric **apparent** ecliptic **longitude (λ)** and **latitude (β)**, referred to the **true ecliptic of date** (i.e. including light-time, aberration, and nutation — Skyfield's standard apparent position). |
+| **Constellation (sky region)** | One of the 88 IAU-defined regions bounded by the official 1930 (Delporte) boundary polylines. |
+| **Constellation (of a body)** | The IAU constellation whose sky region contains the body's *direction in space* (its apparent position transformed into the boundary dataset's frame — §3.1). |
+| **Ecliptic constellation / "the 13"** | The 13 constellations whose regions the ecliptic passes through: Aries, Taurus, Gemini, Cancer, Leo, Virgo, Libra, **Scorpius** (brief graze, corrected v1.1), **Ophiuchus**, Sagittarius, Capricornus, Aquarius, Pisces — the 12 traditional + Ophiuchus. |
+| **Sign (astrolabio meaning)** | An ecliptic constellation — *not* a 30° segment. A "sign position" is a constellation name + angular degree within that constellation's ecliptic span. |
+| **Ingress (ingress instant)** | The instant a body crosses a constellation boundary into the next constellation. For the Sun: the moment the Sun enters a constellation. |
+| **Duration** | Elapsed time between a constellation's Sun-ingress and the next constellation's Sun-ingress in the same year. Not constant year to year (§3.4). |
+| **Chart** | A natal chart: computed positions of all v1 bodies, Ascendant/MC, house cusps, aspects, and constellation placements for a birth instant + location. |
+| **Frame / epoch** | Reference equator/equinox a coordinate is referred to (B1875, J2000, or "of date"). Never compare coordinates from different frames (§3.1). |
+
+**Not used in this project:** "sign" in the 30° tropical sense; ayanāṃśa; any symbolic zodiac offset.
+
+---
+
+## 3. Technical Domain Model
+
+### 3.1 Coordinate frames & epochs — the critical rule
+
+The Delporte (1930) boundary lines are defined as fixed directions on the celestial sphere, originally in the **B1875** equatorial frame (DECIDED: we vendor the **B1875 rendition**, §5.1/§5).
+
+The Sun's position is naturally computed in the **equinox-of-date** frame.
+
+⚠️ **Comparing of-date coordinates against B1875 boundary lines without transformation is wrong** and produces errors growing ~1.4°/century in RA — it would shift apparent ingress dates by days.
+
+**Rule (DECIDED):** the body's apparent equatorial position (of date) is **precessed into the B1875 frame** with a full precession rotation matrix (Meeus, *Astronomical Algorithms* ch. 21 — not the low-accuracy approximation), then classified against the rectilinear B1875 boundary grid. One frame, one transform, applied identically in production and tests. (The inverse formulation — precessing boundary vertices to date — must agree within the §4 precision budget and is itself a test.)
+
+**Why B1875 simplifies everything:** in B1875, boundaries are exact lines of constant RA/dec ⇒ classification reduces to Bill Gray's recommended algorithm: *find the nearest boundary segment due north of the point within its RA range* (plus documented edge cases: 0h/24h seam, Ursa Minor & Octans enclosing the poles). No spherical point-in-polygon needed.
+
+**Known, accepted approximations:**
+- Boundary stars' **proper motion** is ignored (boundaries are treated as fixed in space). Over the tool's lifetime this is a milliarcsecond-to-arcsecond class effect — orders of magnitude below our budget.
+- Nutation is included (apparent positions); precession uses the full IAU 1976/2006 model as implemented by Skyfield's `precession`/frame transforms.
+
+### 3.2 Ephemeris requirements
+
+| Item | Requirement |
+|---|---|
+| Primary engine | **Skyfield** (MIT) + **JPL DE440** binary ephemeris |
+| Position mode | Apparent geocentric ecliptic **of date** (light-time, aberration, nutation included) — Skyfield's standard apparent position path |
+| Time scale | Julian Day in **TT**; ΔT handled by Skyfield's built-in `delta_t` model; wall-clock conversion via `zoneinfo` |
+| Speeds | Finite-difference or analytic velocities (Skyfield) — used for retrograde flags and sanity tests |
+| Ephemeris files | DE440 binary vendored (§5); **Chiron: vendored Horizons-derived table** (§5.1) |
+| Dev/CI oracle | **pyswisseph (AGPL) as a dev-only test dependency** — never shipped, never part of the served path; used to cross-check positions and house cusps in CI (§4). Legal note: AGPL obligations attach to distributed/served software; this dependency stays outside the shipped artifact. |
+| Cross-check sources | JPL Horizons (spot checks), published equinox/perihelion instants |
+
+**Why apparent positions matter here:** aberration (≈20.5″ for the Sun) + nutation (±17″ in longitude) shift the Sun by ≈ 0.3′ ≈ **~8 minutes of time** along the ecliptic. Our ingress budget is ≤ 1 minute, so these effects are *not* optional.
+
+### 3.3 The constellation layer (13 signs)
+
+**Data:** the official IAU 1930 constellation boundary dataset (public domain) as a polyline list per constellation, in **B1875 equatorial coordinates** (DECIDED: VizieR VI/49 via Bill Gray's `constbnd.dat`, §5.1/§5). All 88 constellations are loaded — not only the 13 — because:
+
+> **Planets deviate from the ecliptic** (Moon ±5°, Mercury ±7°, Pluto up to ±17°). A planet at high ecliptic latitude may lie in a constellation the ecliptic never touches (e.g. Serpens, Aquila, Scutum near the Ophiuchus region). Its *true* constellation must be determined from the full boundary set.
+
+**Classification algorithm (Sun or any body):**
+1. Compute body's apparent geocentric direction → unit vector.
+2. Transform to B1875 via full precession rotation (§3.1 Rule).
+3. Classify: nearest-boundary-to-the-north test on the rectilinear B1875 grid, with the 0h/24h seam and pole-enclosing constellations handled explicitly (§3.1).
+
+**Wheel display caveat:** the chart wheel's 13 sectors are bounded by the **ecliptic longitudes at which the ecliptic itself crosses each boundary** (i.e. the Sun's path sectors). A planet inside sector X on the wheel may, at nonzero ecliptic latitude, actually be in neighboring constellation Y — the wheel is a Sun-path projection; the positions table always shows the **true** constellation (§7, §9-Q1).
+
+### 3.4 Ingress & duration computation
+
+**Ingress of the Sun into constellation C:**
+
+1. **Coarse scan:** evaluate the Sun's constellation classification on a coarse grid (e.g. every 6 hours over the year) to bracket the transition `f(t): classification(t) ≠ C → classification(t) == C`.
+2. **Refine:** root-find the exact boundary-crossing instant within the bracket using a robust method (Brent / bisection) on a **smooth scalar** — the signed great-circle angular distance from the Sun to the specific boundary segment crossed (identified from the coarse step).
+3. **Terminate** when the bracket width < precision budget (target: ≤ 0.5 s in TT → reportable to ≤ 1 min in wall-clock after ΔT and tz handling).
+
+**Durations:** `duration(C, year) = ingress(C_next, year) − ingress(C, year)`.
+
+**Year-to-year variation (expected, must be demonstrated in tests):**
+- Perihelion precession (~1.7°/century) shifts ingress dates by hours per decade.
+- Durations are dominated by the **real, unequal constellation spans** (corrected 2026-12-29 after implementation: e.g. 2026 spans — Scorpius ≈6.5 d shortest, Sagittarius ≈32.8 d, Gemini ≈29.2 d, Cancer ≈21.0 d). Orbital eccentricity modulates the Sun's **speed per degree** (fastest near perihelion ≈ early Jan, slowest near aphelion ≈ early Jul), which shifts boundary crossings *within* each span — so durations vary year to year, but are **not** ordered "shortest near perihelion" (the original prose conflated span length with orbital speed; the real sky wins).
+
+**Deliverables of this layer:** per-year table of all 13 ingress instants + durations; API queryable for any year in the supported range: **1550–2649** (v1.3 correction: the vendored DE440 kernel ends **2650-01-25**, so 2649 is the last *full* supported year — §5/§5.1; charts are additionally bounded to instants ≤ 2649-12-31 23:59 UTC).
+
+**Boundary cases:**
+- A body *on* a boundary (β/λ within ε): classify by the instant's side; documented tolerance ε = 1″.
+- Ingress exactly during a leap second / day rollover: all math in JD/TT, wall-clock conversion last.
+
+### 3.5 The chart layer (astrology)
+
+All inputs are v1 body positions (λ, β) + observer location + instant.
+
+**3.5.1 Angles**
+- **Ascendant (Asc):** intersection of ecliptic with eastern horizon, apparent, of date.
+- **Midheaven (MC):** ecliptic point on the observer's meridian.
+- Computed by **our own spherical-astronomy implementation** (DECIDED §9-Q6): local sidereal time from Skyfield's Earth rotation, mean obliquity of date + nutation, standard Asc/MC formulas; Placidus etc. per §3.5.2. Testable against pyswisseph `swe_houses` as dev oracle.
+
+**3.5.2 House systems (v1)** — all **self-implemented** (no astrology library in the shipped stack):
+- **Placidus** (time-proportional; primary).
+- **Koch**, **Regiomontanus**, **Campanus** (quadrant alternatives).
+- **Equal** (12 × 30° from Asc — kept for comparison; it is a convention, flagged as such in the UI).
+- **Whole Sign:** **DROPPED** (DECIDED §9-Q2 — undefined under 13 unequal constellations).
+
+House cusps are horizon/astronomy-based; the *zodiac does not enter into them*. Each cusp λ is simply labeled with its constellation (§3.3) for display.
+
+**3.5.3 Aspects** — **DECIDED (Q4): major aspects only** in v1.
+- Angular separation on the ecliptic: `Δ = |λ₁ − λ₂| mod 360`, folded to ≤ 180°. Uses real longitudes — no zodiac convention involved.
+- v1 set & orbs (server-configurable, exposed in API `meta`): conjunction 0° (orb 8°), sextile 60° (4°), square 90° (6°), trine 120° (6°), opposition 180° (8°). Minor aspects → v2.
+- Aspects between planets and house angles included.
+
+**3.5.4 Dignities**
+- Traditional rulership mapping must be re-expressed over **13 constellations**: the 12 traditional rulerships cover Aries…Pisces; **Ophiuchus has no traditional domicile** — see **Q3 (§9)**.
+- v1 scope — **PROPOSED:** domicile/exaltation tables for the 12 traditional constellations + explicit `domicile: none` for Ophiuchus; triplicity/term/face deferred (Q5).
+
+**3.5.5 Bodies (v1)** — **DECIDED (Q5, corrected v1.1): 12 bodies** — Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, True Lunar Node, **Chiron** (vendored Horizons table, coverage 1600–2500 — see §5; outside that span the API returns `chiron: null` + reason, never an extrapolated value).
+
+### 3.6 Birth data model
+
+```text
+BirthInput {
+  datetime_local: "2026-03-15T14:30:00"   # wall clock as entered
+  tz: "America/Sao_Paulo"                   # IANA zone (zoneinfo), DST-aware
+  # OR fixed offset for historical zones without rules
+  latitude: -23.5505                        # decimal degrees
+  longitude: -46.6333
+  altitude_m: 760                           # v2: topocentric Moon; v1 stored but unused
+}
+```
+
+- Time-zone rules resolved with Python `zoneinfo` (IANA database). Ambiguous/nonexistent local times (DST fold/gap) — **DECIDED (Q7):** resolve to the **earlier offset** and return `ambiguous: true`; the UI shows a warning banner with a one-click override to the later offset.
+- Coordinates may be supplied directly, or resolved from an address via **Google Geocoding API (DECIDED Q8)**: server-side proxy endpoint holds the key (env var, never committed); results are **not persisted** (Google ToS caching restriction); UI always permits manual lat/lon entry and falls back to city-level centroid data if geocoding is unavailable.
+
+---
+
+## 4. Accuracy Targets & Verification Strategy
+
+| Quantity | Target | Cross-check |
+|---|---|---|
+| Planet/Moon/Node λ | ≤ 1″ vs. swisseph dev oracle (DE431-derived) | CI test |
+| Sun λ | ≤ 1″ vs. swisseph oracle | CI test |
+| Asc / MC / house cusps | ≤ 0.5′ vs. swisseph `swe_houses` (dev oracle) | CI test |
+| Sun ingress instants | ≤ 60 s vs. swisseph-based independent computation | CI test, all 13 × sample years |
+| Ingress instants vs. published sources | ≤ 1 day (published dates are date-granular; ΔT/rounding differences); equinox instants ≤ 1 min vs. published values | Test with cited sources (§5) |
+| Frame-consistency equality (precess-to-B1875 vs. inverse) | ≤ 1 s | CI test |
+| Durations | ≤ 60 s vs. independent computation | CI test |
+| Chart round-trip (API → JSON) | exact float round-trip | Unit tests |
+
+**Independent oracle:** pyswisseph (Swiss Ephemeris, DE431-derived — a *different* implementation and data lineage from Skyfield/DE440), used **dev/CI-only and never shipped** (§3.2); plus published astronomical sources (equinox/perihelion instants). Catches code bugs, frame errors, and ephemeris-data problems.
+
+**Published-source spot checks (to cite in tests):** IAU/Ophiuchus transit dates as reported by reputable astronomical sources; NOAA/equinox-arrival times for sanity — **corrected 2026-12-29:** the vernal equinox is Sun λ = 0°, which in the *real* sky falls inside **Pisces** (not Aries — the IAU Aries constellation begins ~Apr 19); the equinox instant must match published values to ≤ 1 min, while the Aries-constellation ingress is checked separately against published April transit dates (±1 day).
+
+**Test matrix (draft):**
+1. Positions: 12 bodies × 20 instants (1600–2500 for Chiron-constrained instants; 1600–2600 otherwise, incl. extremes of ΔT behavior) vs. swisseph oracle.
+2. Ingress: all 13 constellations × years {1600, 1900, 1950, 2000, 2026, 2050, 2100, 2600} vs. swisseph oracle.
+3. Known constants: equinox instants, perihelion date, planetary conjunctions with published times.
+4. Frame consistency (precess-to-B1875 vs. inverse, §3.1).
+5. Property tests: durations sum to the year length; exactly one ingress per constellation per year; classification is total and single-valued on the ecliptic.
+6. Houses: Asc/MC vs. manual spherical-astronomy formulas.
+
+---
+
+## 5. Data Requirements
+
+| Dataset | Use | Sourcing status |
+|---|---|---|
+| IAU 1930 (Delporte) constellation boundaries, all 88, **B1875** | Sky regions (§3.3) | **DECIDED (Q6b):** VizieR VI/49 via `Bill-Gray/constbnd` (`constbnd.dat`, documented, Serpens/Ophiuchus fix) — vendored; provenance + license recorded in `data/LICENSE` |
+| JPL **DE440** binary ephemeris | Primary positions. **Exact vendored span: JD 2287184.5–2688976.5 = 1549-12-30 → 2650-01-25 UTC** (measured from the file, v1.3 — the JPL headline "1549–2650" overstates the tail; hence supported years **1550–2649**, §3.4/§6.1-1) | Vendored (`de440.bsp`, 119.8 MB); fetched only by the pinned, checksummed bootstrap script, never at runtime, never committed (exceeds hosting file limits) |
+| Chiron position table | Chiron (Q5) | **Vendored 2026-12-29, regenerated v1.3** (`chiron.csv`, monthly points): JPL Horizons quantity 31 (geocentric apparent ecliptic of date — matches §3.2), solution JPL#171 (data arc 1599-12-10 → 2500-12-31), coverage instants **1600-01-01 → 2500-12-31 UTC** with true-JD(0h) labels (v1.3 fixed a +0.5-day label bug in the bootstrap script; loader no longer applies a correction). Out-of-table → `chiron_unavailable_reason` (§6.1-11). Full provenance in file header + `data/LICENSE`. |
+| ΔT model | Time scale | Skyfield built-in (`delta_t`) |
+| IANA time zones | Wall-clock conversion | Python `zoneinfo` (stdlib) |
+| swisseph `.se1` ephemeris files | Dev/CI oracle only | Downloaded at test time, not shipped (§3.2) |
+
+All shipped data is vendored into the repo (no runtime network dependency).
+
+### 5.1 Verified research findings (2026-12-28, sources fetched directly)
+
+**Ephemeris engine candidates:**
+
+| | **pyswisseph** (Swiss Ephemeris) | **Skyfield + JPL DE440** | **astronomy-engine** |
+|---|---|---|---|
+| License | **AGPLv3** (dual: AGPL *or* paid "Swiss Ephemeris Professional License" — official swisseph docs, verified) | MIT (library); JPL ephemeris data freely usable | MIT |
+| Accuracy basis | DE431-derived, sub-arcsecond (the de-facto astrology standard) | **DE440** — newest JPL solution, strictly newer/better than DE431 | analytic/interpolated, arcsecond-class claims |
+| Houses (Placidus/Koch/…) | **built-in** (`swe_houses`) | must be implemented by us (pure spherical astronomy) | must be implemented by us |
+| Chiron | asteroid file, separate download (astro.com asteroid sets, short files 1500–2099) | **not available** — DE440 contains planets + Moon only | not available |
+| Python 3.14 | ⚠️ wheels only up to CPython 3.11 (PyPI, verified); last release Jun 2023; sdist must compile — **build risk unverified** | pure Python, no build step | C extension / pure python port; unverified |
+| Data files (verified sizes) | `sepl_18.se1` 865 KB + `semo_18.se1` 1.3 MB per time slice, from official github `aloistr/swisseph/ephe` | DE440 binary ≈ 30 MB *(size to verify at download)* | none |
+| Coverage (claimed) | 13201 BC – AD 17191 | 19th–21st c. for DE440 *(exact span to verify)*; DE441 for deep history | *(to verify)* |
+
+**Licensing implications (the real Q6 issue):**
+- Choosing Swiss Ephemeris ⇒ **the entire Astrolabio project must be AGPL-compatible** (its docs explicitly require the developer to place "his or her whole software project under the AGPL"), or we purchase the Professional License. AGPL §13 additionally requires exposing source to network users of the service.
+- Using swisseph **only as a CI/dev-time test oracle** (never shipped or served) does not by itself impose obligations on shipped code — but this distinction should be confirmed with legal review if the project is ever commercialized.
+- Skyfield/astronomy-engine keep the stack MIT; the cost is implementing house systems ourselves (well-documented iterative spherical astronomy, testable against swisseph values as a dev oracle).
+
+**Chiron under a non-swisseph engine (candidate solution):** generate a small Chiron position table **once** from JPL Horizons (DE441-based, arcsecond accuracy), vendor it with full provenance (query parameters, date, citation), interpolate in-process. Offline guarantee preserved; no license contamination. Alternative: JPL SBDB Kepler elements (smaller, lower accuracy — to evaluate).
+
+**Constellation boundary data (verified):**
+- Canonical source: **VizieR catalog VI/49** — the official IAU 1930 (Delporte) boundary data as distributed by NSSDC/CDS, in **both B1875.0 and J2000.0** renditions.
+- Best-engineered transcription: **github.com/Bill-Gray/constbnd** (`constbnd.dat` + `constbnd.txt` documentation) — sub-milliarcsecond digits, corrected the *known Serpens/Ophiuchus border mismatch* present in the original data, includes "opposite constellation" labels per segment.
+- **B1875 file decided** (per constbnd.txt): boundaries are perfectly rectilinear (RA/Dec grid lines) in B1875 ⇒ classification reduces to a simple "nearest boundary to the north" ray test (Bill Gray's recommended algorithm) instead of spherical polygon containment; we then apply one precession rotation to bring the body's of-date position into B1875 (§3.1 Rule).
+- Data licensing: the 1930 boundary definitions are IAU facts (public domain); VizieR/CD distribution terms to be cited in `data/LICENSE` when vendoring.
+
+**Milestone-1 implementation findings (2026-12-29):**
+- **DE440 file edge (measured):** the vendored kernel spans JD 2287184.5–2688976.5 = **1549-12-30 → 2650-01-25 UTC** — the advertised "1549–2650" overstates the tail ⇒ supported years **1550–2649** (§3.4, §6.1-1).
+- **Skyfield 1.55.0 pitfall:** accessing `Time.P`/`Time.N` before `Time.M` caches the precession matrix as an instance attribute and breaks later `t.M` (`TypeError: ndarray not callable`). Core avoids `t.P`/`t.N` (uses `compute_precession(t.tdb)`); **milestone-2 adapter must do the same** on shared `Time` objects.
+- **Bootstrap JD label incident (fixed v1.3):** `fetch_data.py`'s `gregorian_jd()` emitted JD-at-noon labels (+0.5 day) in `chiron.csv`; loader compensated, then the script was fixed and the table regenerated with true 0h-JD labels (no runtime correction). Lesson recorded: regeneration must re-pin `SHA256SUMS`.
+
+---
+
+## 6. Architecture & API Contract (draft)
+
+**Style:** Python package `astrolabio` (pure calculation core, **zero web dependencies**) + thin FastAPI adapter. The core must be importable and testable without a server. *Repo-level packaging, Docker/Compose/deployment layout: see §10.1 (authoritative tree); this is the internal module tree only.*
+
+```text
+astrolabio/                      # repo root
+├── docs/
+│   └── SPEC.md                  # this document
+├── backend/
+│   ├── pyproject.toml
+│   ├── src/astrolabio/
+│   │   ├── ephemeris.py         # Skyfield/DE440 wrapper: positions, ΔT, modes (§3.2)
+│   │   ├── boundaries.py        # constbnd B1875 load + precession transform + north-ray classification (§3.1, §3.3)
+│   │   ├── ingresses.py         # Sun ingress root-finding + durations (§3.4)
+│   │   ├── houses.py            # self-implemented Asc/MC + Placidus/Koch/Regio/Campanus/Equal (§3.5.1–3.5.2)
+│   │   ├── chiron.py            # vendored Horizons-derived Chiron table + interpolation (§5)
+│   │   ├── aspects.py           # aspect detection (§3.5.3)
+│   │   ├── dignities.py         # rulership tables, Ophiuchus `domicile: none` (§3.5.4)
+│   │   ├── chart.py             # natal chart assembly (facade)
+│   │   └── model.py             # dataclasses / pydantic models (§3.6)
+│   ├── data/                    # vendored: constbnd.dat, de440.bsp, chiron table, LICENSE
+│   └── tests/                   # §4 test matrix (swisseph = dev-only oracle)
+└── frontend/                    # web UI (§7)
+```
+
+**API (draft, OpenAPI via FastAPI):**
+
+```text
+POST /api/chart
+  → { birth: BirthInput, house_system: "placidus", ... }
+  → Chart {
+      bodies:  [{ name, longitude, latitude, speed, constellation, degree_in_constellation, retrograde }],
+      angles:  { asc, mc, ... },
+      houses:  [{ cusp_longitude, constellation, ruler }],
+      aspects: [{ body_a, body_b, type, angle, separation, orb, applying }],
+      dignities:{ ... },
+      meta:    { delta_t, ephemeris_mode, frame, computed_at }
+    }
+
+GET  /api/ingress?year=2026
+  → { year, ingresses: [{ constellation, ingress_local, ingress_utc, duration_days, duration_hms }] }
+
+GET  /api/constellations   # static: 13 ecliptic constellations + boundary metadata
+```
+
+- JSON longitudes in **degrees, of date, 0–360**, plus explicit `frame: "ecliptic_of_date"` in `meta`.
+- Every response carries `meta.frame`, `meta.delta_t`, `meta.ephemeris_mode` — **no silent ambiguity about what a number means** (accuracy doctrine §1.3).
+
+### 6.1 Contract ratifications (v1.1 — from the contract-first review, 2026-12-29)
+
+The architect's draft review surfaced ambiguities; these are the coordinator's ratified resolutions (the contract `backend/openapi.yaml` is the machine source of truth for all of them):
+
+1. **Supported year range: 1550–2649 everywhere** (v1.3: corrected from 2650 — the kernel ends 2650-01-25, §5; chart resolved-instant must be ≤ 2649-12-31 23:59 UTC; ingress `year` param). Range-edge rule: at year 2649 the **only** null duration/span is **Sagittarius-2649** (last, December entry) — its next ingress, Capricornus ~Jan 20 2650, is beyond supported coverage even though the kernel runs to 2650-01-25; never extrapolated. (Capricornus-2649 is NOT null: Aquarius-2649, Feb 2649, is in range — contract v0.3.1.) Errors map to `year_out_of_range`.
+2. **Time zone input is XOR:** exactly one of `tz` (IANA name) or `utc_offset_seconds` (seconds, not minutes — preserves sub-minute historical LMT offsets; bounds ±12/14 h). Proleptic Gregorian for pre-1582 dates.
+3. **DST states are split:** `ambiguous` (fold) and `nonexistent` (gap) are distinct flags — both default to the earlier offset; override via `offset_preference: earlier|later` (Q7, refined).
+4. **Vocabulary:** `ephemeris_mode = "de440_apparent"`; `speed` = signed °/day; aspect fields = `angle` (exact) + `separation` + `orb` (deviation) + `applying`; orbs are fixed (Q4) and disclosed in `meta.aspect_orbs` / capabilities — no per-request orb config; aspects require **at least one body participant** (angle-to-angle excluded).
+5. **Machine identifiers:** snake_case everywhere (`true_node`, `canes_venatici`); Serpens Caput/Cauda are one region `serpens` (one IAU constellation).
+6. **`degree_in_constellation`** is projection-based (offset within the sector containing the projected longitude) while `constellation` stays the TRUE constellation (Q1) — UI must not conflate the two.
+7. **`meta` exemptions:** `/healthz` (dependency-free, §10.1) and error bodies carry no `meta`; multi-instant/static responses evaluate `meta.delta_t` at `computed_at`, while ingress entries carry their own authoritative `delta_t`.
+8. **Defaults:** `house_system` omitted ⇒ `placidus` (§3.5.2 primary); ingress `year` is required; `duration_hms` format `"<d>d HH:MM:SS"`.
+9. **Extras beyond §6's draft list (needed by §7):** `GET /api/capabilities` (year bounds + selector lists + orbs — frontend never hardcodes); `ResolvedBirth` echo; `BodyPosition.house`; `ChartResponse.constellation_sectors[]` (wheel geometry); ingress `tz` param; geocode `language` param (BCP 47).
+10. **Geocode proxy semantics:** GET; empty `results` = 200 no-match; upstream failure = 502 `upstream_unavailable`; `Cache-Control: no-store`; no persistence (Q8). Rate limiting to be considered by backend (holds a paid key).
+11. **Chiron coverage:** out-of-table requests get `chiron_unavailable_reason` (§5); coverage = exact table instants **1600-01-01 00:00 → 2500-12-31 00:00 UTC** (v1.3: table tail extended to close the Dec-2500 gap; the loader enforces the exact bound, never extrapolates), reported to clients as UTC years 1600–2500 in capabilities.
+12. **No auth/rate-limiting in v1** (consistent with §7 non-goals) except the geocode-proxy consideration above.
+13. **Polar houses (not in contract):** Placidus/Koch are undefined inside the polar circles — ratified: fall back to **Porphyry** for those cases (standard convention; swisseph errors there). Documented in code; UI unaffected (cusps remain numbers).
+14. **FastAPI's generated `/openapi.json` is NOT the contract** — it mirrors the hand-authored `backend/openapi.yaml` structurally but is generated from the Pydantic wire models. `gen:api` and all contract tooling read `backend/openapi.yaml` only; never repoint them at FastAPI's docs without an explicit reconciliation task.
+
+---
+
+## 7. UI Specification (ratified v0.9 — single screen, wheel-centric)
+
+**Layout (DECIDED):** one screen, no routing. Input panel + chart wheel are the
+first view; tables live below/in collapsible panels. Enter data → chart renders
+in place.
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ header: Astrolabio · language switch (§7.6) · About/Method  │
+├──────────────┬───────────────────────────────────────────────┤
+│ input panel  │                                               │
+│ date/time/tz │              CHART WHEEL (SVG)                │
+│ lat/lon or   │   outer ring: 13 unequal constellation        │
+│ geocode      │   sectors · inner ring: house cusps           │
+│ house system │   bodies + Rx markers · aspect lines          │
+│ [Compute]    │   hover tooltips · row↔wheel linking          │
+│ DST banner   │                                               │
+├──────────────┴───────────────────────────────────────────────┤
+│ tabs: Positions table │ Ingress/duration table │ Provenance  │
+└──────────────────────────────────────────────────────────────┘
+```
+
+**Elements (v1):**
+
+1. **Chart input panel** — date/time (with tz), lat/lon manual entry **or**
+   address search via Google geocoder (Q8); DST-ambiguity warning banner with
+   one-click override (Q7); house system selector.
+2. **Chart wheel** — the centerpiece:
+   - Outer ring: **13 unequal constellation sectors** whose boundaries sit at the
+     *real ecliptic longitudes of the boundary crossings for the chart's year* —
+     visually unequal, Ophiuchus present and clearly labeled.
+   - Inner ring: house cusps (12 sectors, system-dependent) — deliberately drawn
+     as a *different* ring to make the distinction (real constellations vs.
+     horizon geometry) explicit.
+   - Bodies plotted at true λ with retrograde markers.
+   - Aspect lines in the center.
+   - **Hover:** tooltip per body — full details including its TRUE constellation
+     (§3.3 caveat shown, not hidden: wheel sector ≠ true constellation at high
+     ecliptic latitude).
+   - **Linking (DECIDED):** hovering/clicking a positions-table row highlights
+     the body on the wheel, and vice versa. No zoom/pan in v1 (v2 candidate).
+3. **Positions table** — every body: λ, constellation, degree, speed/Rx,
+   ecliptic latitude, house. Row hover ⇄ wheel highlight.
+4. **Ingress/duration table** — 13 Sun ingresses + durations for a selected
+   year, with year-over-year comparison (to *demonstrate* the variation, §3.4).
+5. **Data provenance panel** — ΔT used, ephemeris mode, frame, computation
+   timestamp (§6 `meta`), shown on every chart (accuracy doctrine made visible).
+6. **About/Method view (DECIDED)** — a modal/section explaining the accuracy
+   doctrine and *why* Astrolabio differs from mainstream software (§1.1 table
+   is the seed content): 13 real constellations, unequal year-varying
+   boundaries, Ophiuchus, no tropical 30° segments. Plus small inline
+   annotations where the tool deviates from convention (e.g. a "why is this
+   sector small?" hint on the wheel). Educational copy is part of the product's
+   identity, not decoration.
+
+**Theming (DECIDED):** dark observatory theme — near-black blue background,
+light text, gold/cyan accents; the wheel SVG is designed for dark. Tailwind
+palette tokens (dark as the only theme in v1; light theme = v2 candidate).
+
+**Internationalization (DECIDED — §7.6):** the standard practice is an i18n
+library with **JSON resource files** — one file per language, flat/nested keys,
+looked up via a `t()` hook. The de-facto React standard is **react-i18next**
+(mature, well-documented, AI-assistant-friendly, zero SSR concerns). v1 setup:
+
+```text
+frontend/src/locales/
+├── en.json        # source language — keys written here first
+└── pt-BR.json     # Brazilian Portuguese
+```
+
+- All UI strings are keys (`"chart.compute": "Compute"`) — no bare English in
+  components; `useTranslation()` hook in each component.
+- Language switch in the header; choice persisted in `localStorage`.
+- Astronomical proper nouns (constellation names, body names) are data from the
+  API, not UI strings — but their *labels* get localized via lookup tables.
+- Dates/numbers formatted with `Intl.*` APIs (locale-aware for free).
+- New languages = one new JSON file; no code changes.
+- **v1 ships en + pt-BR** (both maintained in CI: a test asserts key parity
+  between locale files).
+
+**Accessibility floor (v1):** semantic HTML for tables/forms, keyboard focus
+visible, tooltips reachable via focus not only hover, SVG wheel has an
+`aria-label` + the positions table is its text equivalent (the table IS the
+accessible representation of the wheel).
+
+**Non-goals for v1 UI:** transits overlay, progressions, synastry,
+printing/PDF, accounts (Q5/§8), zoom/pan, light theme.
+
+---
+
+## 8. Non-Goals (v1)
+
+- Transits, secondary progressions, solar arcs (v2 candidate).
+- Horary, electional, mundane techniques.
+- Asteroids (Chiron, Vesta, …) — require additional ephemeris files (v2).
+- Topocentric Moon / altitude corrections (model field reserved, §3.6).
+- Geocoding provider integration inside the core **calculation** API (the Q8 Google Geocoding proxy lives in the FastAPI adapter layer only — core stays zero-web-dep, §6; ratified v1.1).
+- Any symbolic zodiac (tropical 30°, sidereal ayanāṃśa) — *permanently excluded* by the accuracy doctrine; a "conventional signs" comparison view could only ever be an explicitly labeled educational extra (not v1).
+
+---
+
+## 9. Decision Log (formerly open questions — all resolved 2026-12-28)
+
+> **All questions decided (2026-12-28):** Q1 = A (true constellation), Q2 = A (drop Whole Sign), Q3 = A (`domicile: none`), Q4 = **B (major aspects only)**, Q5 = **B** (10 planets + True Node + **Chiron**), Q6 = **A + dev-oracle note** (MIT stack: Skyfield + DE440, self-implemented houses, Chiron table from Horizons, swisseph as CI-only oracle), Q6b = **A** (constbnd.dat, B1875), Q7 = **A** (earlier offset + flag + UI warning), Q8 = **Google Geocoder first, manual/centroid fallback** (pending API key — see row). **Spec ready for approval review.**
+
+| # | Question | Options | Recommendation |
+|---|---|---|---|
+| **Q1** | **"Sign" for off-ecliptic bodies.** Moon/Mercury/Pluto can sit in constellations the ecliptic never crosses (Serpens, Aquila…). What is their sign? | A) their **true** IAU constellation (all 88), wheel sector caveat shown · B) project to ecliptic and force one of the 13 | **DECIDED: A** — honesty over tidiness; wheel remains a Sun-path projection |
+| **Q2** | **Whole Sign houses** under 13 constellations: "whole sign from Asc" is undefined when signs are unequal and 13, not 12. | A) drop Whole Sign; keep Placidus/Koch/Regiomontanus/Campanus + Equal · B) redefine as "whole constellation" → 13 houses (breaks 12-house scheme) · C) Equal only as convention-flagged fallback | **DECIDED: A** — revisit "constellation houses" as an experiment later |
+| **Q3** | **Ophiuchus dignity/rulership.** No traditional domicile exists. | A) explicit `domicile: none` (honest) · B) assign Jupiter (some modern writers) · C) skip dignities in v1 | **DECIDED: A** — flag as absent, don't invent; table extensible |
+| **Q4** | **Aspect set & orbs** (§3.5.3 proposal): major 5 with stated orbs + 3 minor? Orbs fixed or configurable? | A) majors + 3 minor, server-configurable · B) majors only · C) larger minor set (150, 135, 30, 45, 15…) | **DECIDED: B** — conjunction 8°, sextile 4°, square 6°, trine 6°, opposition 8°; orbs in API `meta`; minor aspects → v2 |
+| **Q5** | **v1 bodies:** include True Node? Chiron? Part of Fortune? | A) 10 planets/luminaries + True Node · B) A + Chiron (needs asteroid file) · C) A + PoF (needs Sun/Moon + Asc formula choice — itself a convention) | **DECIDED: B** — **12 bodies** (10 planets/luminaries + True Node + Chiron) via vendored Horizons table; PoF → v2 |
+| **Q6** | **Ephemeris engine + license posture** (findings in §5.1): Swiss Ephemeris is **AGPL/paid dual-license** and has Python 3.14 build risk; Skyfield+DE440 is MIT but requires self-implemented houses and a vendored Horizons-derived Chiron table. | A) **MIT stack:** Skyfield + DE440, implement houses, vendor Chiron table from Horizons · B) **AGPL stack:** pyswisseph + se-files (accept AGPL for the whole project) · C) Swiss Ephemeris **Professional License** (paid) if proprietary future is planned · D) MIT stack + swisseph as dev-only test oracle | **DECIDED: A + D's oracle arrangement** — DE440 > DE431 accuracy, permissive license, zero build risk; swisseph cross-checks us in CI only. *Revisit C if commercialization is ever intended.* |
+| **Q6b** | **Boundary dataset source** (§5.1): | A) VizieR VI/49 via Bill Gray `constbnd.dat` (**B1875** rendition, rectilinear + known-error fix) · B) J2000 rendition (curved, more complex) · C) other transcription | **DECIDED: A** — simplest algorithm, documented provenance, official data |
+| **Q7** | **DST-ambiguous local times** (§3.6): earlier offset (flagged) vs. ask-the-user via UI? | A) API resolves earlier + `ambiguous: true`; UI warns · B) API rejects ambiguous input | **DECIDED: A** — warning banner with one-click override to later offset |
+| **Q8** | **Geocoding:** UI city search — provider API vs. offline dataset vs. manual coords? | A) **Google Geocoding API first** (needs key + billing; note Google ToS restricts caching results — geocoded places must not be persisted server-side beyond policy) · B) offline cities dataset · C) manual coords only | **DECIDED: A with fallback chain** — try Google Geocoder for address→lat/lon; UI always allows manual lat/lon entry and shows city-level centroid as fallback when geocoding fails/unavailable. Offline dataset remains a v1.1 option. *Blocked on: user-supplied Google Cloud API key (env var, never committed).* |
+
+---
+
+## 10. Project Standards (tooling & delivery)
+
+> Ratified as part of spec review. Principles: **container-first delivery** (the same image runs locally and in production), **uv for Python**, **Compose as the single image-management interface**, and a **minimal-but-solid frontend** (the maintainer is not a frontend specialist — tooling must be boring and default-heavy).
+
+### 10.1 Repository layout & packaging (Heroku-friendly structure, Coolify deployment)
+
+```text
+astrolabio/
+├── compose.yaml                # ← the one tool for build/run/test (§10.3)
+├── .env.example                # documented env vars; real .env never committed
+├── .python-version             # pinned by uv
+├── .gitignore                  # (version control initialized by the project owner, not by the agent)
+├── docs/
+│   ├── SPEC.md                 # this document
+│   └── DEPLOY.md               # Coolify settings: Dockerfile path, build target, port, health URL, env vars (§10.1)
+├── backend/
+│   ├── pyproject.toml          # uv project; dependency groups §10.2
+│   ├── uv.lock                 # committed — reproducible builds
+│   ├── Dockerfile              # multi-stage: base → builder → prod | dev | test
+│   ├── src/astrolabio/         # pure core + FastAPI adapter (§6)
+│   ├── data/                   # vendored: constbnd.dat, de440.bsp, chiron table, LICENSE, SHA256SUMS
+│   ├── scripts/fetch_data.py   # dev/CI bootstrap only — never runs at app runtime
+│   └── tests/
+└── frontend/
+    ├── package.json            # engines pinned (Node LTS), scripts: dev/build/lint/typecheck/gen:api
+    ├── src/                    # Vite + React + TS (§10.4)
+    └── dist/                   # build output → copied into backend prod image
+    (frontend is built inside the backend Dockerfile multi-stage — no separate image)
+```
+
+**Delivery model — DECIDED (v0.7): portable container core; Coolify is the primary deploy target; "Heroku-friendly" is a *structural constraint*, not a deployment path.**
+
+- **App contract (platform-neutral):** the `Dockerfile` targets + `compose.yaml` + `$PORT` binding (listen `0.0.0.0`) + `/healthz` + env-var config + no local-disk assumptions. This contract is simultaneously (a) the Coolify build input and (b) the "Heroku-friendly structure" requirement — the image would run on Heroku/Fly/Railway/Cloud Run unchanged, but **no platform-specific files are committed for any of them** (no `heroku.yml`, no `Procfile`, no deploy scripts).
+- **Coolify deploy path:** Coolify builds from git — pointing it at `backend/Dockerfile`, **build target `prod`**, exposing the app port and setting `/healthz` as the health check (all configured in the Coolify UI, nothing in the repo). The frontend is built inside that same Dockerfile (multi-stage) ⇒ one Coolify service, zero extra wiring.
+- **No platform-specific hacks in app code:** no addons/local-disk/logplex assumptions; stdout logging; config strictly via env vars; stateless.
+- Process command: `gunicorn` with `uvicorn` workers (graceful, production-grade; `uvicorn --reload` only in the `dev` target).
+- A `/healthz` endpoint (no deps, constant-time) for health checks (Coolify, and Heroku-style release checks if ever needed).
+- All ephemeris data **baked into the image** at build time — deterministic deploys, no post-deploy downloads, offline doctrine preserved.
+- Implementation note: a short `docs/DEPLOY.md` records the exact Coolify settings (file path, target, port, health URL, required env vars) so the deploy is reproducible from documentation alone.
+
+**AGPL boundary rule:** the `test` image target is the *only* place pyswisseph may appear. The `prod` target must never contain it (§3.2) — enforced by separate Dockerfile stages and a CI assertion (`pip check`-style test that the prod image cannot import `swisseph`).
+
+### 10.2 Python tooling (uv)
+
+- **uv** owns: Python version pin, dependency resolution, lockfile (`uv.lock` committed), virtualenv, command running.
+- Dependency groups:
+  - default/runtime: `fastapi`, `uvicorn`/`gunicorn`, `skyfield`, `pydantic`(+`pydantic-settings`) — nothing else.
+  - `dev`: `ruff`, `mypy`, `pytest`, `pytest-cov`, `httpx` (FastAPI TestClient), `openapi-typescript` coordination.
+  - `oracle`: `pyswisseph` — **test-only, never in prod image** (§10.1).
+- Standard commands (documented in README, used verbatim in CI):
+  - `uv sync --group dev` · `uv run ruff check .` · `uv run ruff format .` · `uv run mypy src` · `uv run pytest`
+- Lint/format: **ruff** only (replaces flake8/isort/black). Type checking: **mypy** on `src/` (moderate strictness — `disallow_untyped_defs` on, ecosystem pragmatism over pedantry).
+- Tests: **pytest**; accuracy tests (§4) gated behind the `oracle` group and marked (`@pytest.mark.oracle`) so the default suite runs without AGPL deps.
+
+### 10.3 Compose as the image-management tooling
+
+Single `compose.yaml`, three services via **profiles** — every workflow is `docker compose --profile X up`:
+
+| Profile | Service | Target | Purpose |
+|---|---|---|---|
+| *(default)* | `web` | `prod` | Build & run the production image locally (port `$PORT` mapping, `.env` via `env_file`) — byte-identical to what Coolify builds |
+| `dev` | `app-dev` | `dev` | Backend `uvicorn --reload` + Vite dev server (HMR), source bind-mounted, named volumes for `uv`/`npm` caches |
+| `test` | `test` | `test` | Full suite incl. `oracle` group — the AGPL boundary is enforced by image target, not discipline |
+
+- Images tagged `astrolabio/web:<git-sha-or-latest>`; `docker compose build` is the only build command anyone needs to remember.
+- No docker-compose v1 syntax; Compose Specification (`compose.yaml`).
+- `depends_on` + healthcheck for ordering; frontend dev server proxies `/api` to the backend (§10.4).
+
+### 10.4 Frontend standards (pragmatic defaults — no bikeshedding)
+
+The goal: **boring, overwhelmingly-documented tooling** so AI assistance and any future contributor immediately works well.
+
+- **Stack: Vite + React + TypeScript.**
+  - Vite = fastest zero-config-ish dev server; React = the largest ecosystem and the best AI-assistant coverage; TS catches API-shape mistakes at compile time.
+  - No state library in v1 (React context/props suffice). **CSS: Tailwind CSS (DECIDED v0.6)** — pragmatic for a maintainer who is not a frontend specialist: consistent spacing/typography defaults, no design-system authoring burden; the chart-wheel SVG itself stays hand-authored (Tailwind covers chrome/layout, not wheel geometry).
+  - React **function components + hooks only**; no class components, no Redux, no Next.js (we are not an SSR app — FastAPI serves static files).
+- **API types are generated, never hand-written:** `npm run gen:api` runs `openapi-typescript` against FastAPI's OpenAPI schema → `src/api/schema.ts`. CI fails if generated types are stale. This is the contract between §6 backend and UI.
+- **Quality gates (lightweight):** ESLint (typescript-eslint + react-hooks rules, *default configs*) + Prettier; `tsc --noEmit` typecheck; **Vitest** only for pure logic (wheel geometry, orb math, date/label formatting) — component smoke tests with Testing Library; **no E2E in v1** (Playwright is a v2 candidate).
+- **Dev/prod request symmetry:** in dev, Vite proxies `/api` → backend; in prod the built `dist/` is served by FastAPI (SPA fallback) ⇒ **same-origin, zero CORS configuration in production** (CORS exists only for the dev proxy edge case, restricted to localhost).
+- Pinned Node LTS via `engines` + `.nvmrc` (single source: `.nvmrc`, mirrored in `package.json`).
+
+### 10.5 Quality gates & CI (when `git init` happens — repo is not yet under version control)
+
+Pipeline (GitHub Actions or equivalent), all runnable locally via compose `test` profile:
+1. `ruff check` + `ruff format --check` + `mypy`
+2. `pytest` (default suite) and `pytest -m oracle` (separate job — downloads `.se1` files, never ships them)
+3. frontend: `lint` + `typecheck` + `build` + `gen:api` freshness check
+4. `docker build` of the `prod` target + **AGPL-containment assertion** (prod image must fail `import swisseph`)
+
+### 10.6 Secrets & data integrity
+
+- Secrets (Google Geocoder key) via env vars only; `.env.example` documents every variable; `.env` git-ignored.
+- Vendored data carries a `SHA256SUMS` manifest verified at build; provenance citations in `data/LICENSE` (§5).
+- `scripts/fetch_data.py` is the *only* network-touching data tool, run manually/CI — never by the running app.
+
+### 10.7 Google Cloud integration — Geocoder proxy (Q8, specified 2026-12-29)
+
+**Scope: exactly one GCP API, one env var, one proxy endpoint.** No other GCP service is used anywhere in the project (no GCP auth in app, no Cloud SQL, no secret manager — secrets are env vars, §10.6).
+
+| Item | Decision |
+|---|---|
+| GCP project | Owned by the project owner; id recorded in `docs/GCP.md` once created |
+| API | **Geocoding API** (`geocoding.googleapis.com`) enabled on that project. *Note: Google requires billing enabled on the project for Maps Platform APIs* |
+| Key | Server-side only: **`GOOGLE_GEOCODER_API_KEY`** env var. `.env` git-ignored; `.env.example` documents it. Never in frontend code, never in images, never in logs or API responses (contract: "detail text never leaks key/quota internals") |
+| Endpoint | `GET /api/geocode` per contract (v0.3.0+) — lives in the **FastAPI adapter only**; the calculation core stays zero-web-dep (§6/§8) |
+| Google ToS | Geocoding results must **not** be cached or persisted: v1 does **no** caching at all (every request → Google), no result storage, no analytics on results. In-process token-bucket rate limit (e.g. 10 rps) protects the paid key |
+| Error mapping | No match → 200, empty `results`. Upstream error/timeout (5 s) **or missing key** → 502 `upstream_unavailable` (contract enum — no schema change; UI falls back to manual entry either way) |
+| Fallback chain | Geocoder absent/failing → **manual lat/lon always available** (Q8, §7); offline city-centroid dataset remains a v1.1 option |
+| Activation | Ships behind the interface from day one; endpoint is non-functional until the key exists (Q8 was never a spec blocker) |
+| Runbook | `docs/GCP.md` — auth, project, API enablement, key creation, restrictions, verification |
+
+---
+
+### 10.8 Bug register (human-found bugs only)
+
+`docs/BUGS.md` records **only bugs found by the project owner in manual
+testing/usage** — numbered rows with symptom, root cause, short fix
+description, and status. Agent-found issues never go there (they live in the
+SPEC changelog/escalations, §11.2). Owner reports → coordinator routes the fix
+→ owner verifies → status updated. History is append-only.
+
+## 11. Agentic Development Workflow (OpenCode orchestration)
+
+> Ratified 2026-12-29. This session is the **coordinator**: it owns sequencing, milestone reporting to the user, and escalation; subagents own execution. All subagents run in OpenCode (`mode: subagent`), configured as Markdown files in `.opencode/agents/`.
+
+### 11.1 Agent roster & model tiers
+
+Tiers are assigned by **capability per responsibility**, not price. **Model IDs follow the active provider** — when the workspace provider changes (e.g. free tier → OpenCode Go, 2026-12-29), all six `model:` fields are re-mapped to equivalent tiers on the new provider (the tier assignments below reflect the OpenCode Go catalog).
+
+| Agent | Responsibility | Model (OpenCode Go) | Edit permissions |
+|---|---|---|---|
+| `architect` | Drafts & refactors the API contract from SPEC §6; sole initial contract author | `muse-ember-1.1#max` | Contract files + docs only; **denied** app code |
+| `backend-dev` | Implements `backend/**` modules against the contract | `deepseek-v4.1-flash#high` | `backend/**` only; **denied** `frontend/**` and contract files |
+| `backend-test` | Writes/runs pytest suites (incl. `oracle`-marked tests), coverage reports | `deepseek-v4.1-flash-fast#low` | `backend/tests/**` only; shell allowed (pytest, uv) |
+| `frontend-dev` | Implements `frontend/**` against generated types | `deepseek-v4.1-flash#high` | `frontend/**` only; **denied** `backend/**` and contract files |
+| `frontend-test` | lint + `tsc --noEmit` + vitest, component smoke tests | `hy4-flash#none` | Frontend test files only; shell allowed (npm scripts) |
+| `guard` | **Read-only** pre-commit safety check: deny-list/secrets/PII scan, data & LFS policy, full gate suite, AGPL containment, `gen:api` freshness (added 2026-12-29) | `deepseek-v4.1-flash-fast#low` | **Denied all edits** and all spawns; read-only shell (`git status/diff`, gates, hashing) |
+| `engineer` | Breaks contract impasses: refactors `openapi.yaml`, defines migration for both sides, cross-cutting fixes | `muse-ember-1.1#max` | Broad edit across backend + frontend + contract (only agent besides `architect` touching the contract) |
+
+**Tier rationale:** a bad contract multiplies across both sides ⇒ architecture and impasse-resolution get the strongest model; app code needs solid-but-not-frontier capability; test authoring/execution is the most mechanical and benefits most from speed.
+
+### 11.2 Contract-first protocol
+
+1. **Draft:** `architect` produces `backend/openapi.yaml` (machine source of truth; semantic notes as yaml comments — no companion MD, DECIDED) from SPEC §6. Coordinator reviews with the user before it becomes binding.
+2. **Parallel build:** `backend-dev` implements endpoints against it; `frontend-dev` runs `npm run gen:api` (openapi-typescript → `src/api/schema.ts`) and builds against the generated types. Types are **derived, never hand-written** (§10.4).
+3. **Impasse:** a dev subagent hits a disagreement or an uncovered requirement → escalates to the coordinator → coordinator spawns `engineer` with both sides' positions → `engineer` refactors `openapi.yaml` → both devs re-sync (backend: FastAPI routes follow; frontend: regenerate types). Contract changes are **always** engineer/architect-authored, never side-loaded by a dev.
+4. **Gate:** `backend-test` / `frontend-test` must pass before a milestone is reported to the user.
+
+### 11.3 Spawn topology
+
+- Coordinator spawns `architect` first, then `backend-dev` and `frontend-dev` in parallel.
+- **Devs may spawn their own test agents** for inner loops (DECIDED — subagent depth allows this; `subagent_depth` in config). Escalations and cross-side work still go through the coordinator.
+- `engineer` is spawned only by the coordinator (never by a dev — it would be self-dealing on the contract).
+- **Session/model stickiness (lesson 2026-12-29):** follow-up messages to a session created *before* a provider/model switch keep the old model (and its exhausted quota). After any provider change, **respawn fresh sessions** with a self-contained brief instead of resuming old ones.
+
+### 11.4 Configuration artifacts (**created 2026-12-29 upon §11 approval**)
+
+```text
+.opencode/
+├── opencode.jsonc            # subagent_depth, default model, agent registry
+└── agents/
+    ├── architect.md
+    ├── backend-dev.md
+    ├── backend-test.md
+    ├── frontend-dev.md
+    ├── frontend-test.md
+    ├── engineer.md
+    └── guard.md               # read-only pre-commit check (§11.1)
+```
+
+Frontmatter per agent: `description`, `mode: subagent`, `model`, `permissions` (edit/shell allow-deny per §11.1), `steps`, `color`. System prompt (body) references SPEC sections by number so agents read the authoritative source.
+
+### 11.5 Codebase memory protocol (added 2026-12-29)
+
+All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph as their primary code-navigation channel:
+
+- **Index first, read second:** confirm/refresh the index at session start (`list_projects`/`index_status`, `index_repository` if missing); navigate via `search_graph` → `get_code_snippet` → `trace_path` instead of reading whole files.
+- **Reindex eagerly:** indexing is cheap and quick — every agent reindexes after each unit of work it completes, as often as needed. A fresh index beats a stale reference.
+- **Coverage honesty:** `check_index_coverage` before negative/exhaustive claims; read/grep fallback for anything outside graph coverage (configs, literals, uncommitted new code); if MCP is unavailable in a session, agents must say so rather than fake indexed evidence.
+- Rationale: subagent sessions start with fresh context — graph lookups cost far fewer tokens than re-reading source, and eager reindexing keeps parallel agents consistent with each other's changes.
+
+---
+
+## 12. Change Log
+
+| Ver. | Date | Change |
+|---|---|---|
+| 0.1 | 2026-12-28 | Initial draft for review: accuracy doctrine, frames, constellation layer, ingresses, chart layer, API/UI drafts, open questions Q1–Q8. |
+| 0.2 | 2026-12-28 | Q1, Q2, Q3, Q5 decided (true constellations; no Whole Sign; Ophiuchus `domicile: none`; bodies = 10 planets + True Node + Chiron). §5.1 added: verified license/accuracy/data findings for ephemeris engines and boundary sources; Q6 expanded into Q6/Q6b. |
+| 0.3 | 2026-12-28 | **Q6 = MIT stack (Skyfield + DE440, self-implemented houses, swisseph dev-oracle only); Q6b = constbnd B1875.** Propagated: §1.3 doctrine, §3.1 frame rule (precess-to-B1875 + north-ray test), §3.2 engine table, §3.5 houses self-implemented, §4 oracle direction reversed (swisseph cross-checks us), §5 data table (DE440 span verified 1549–2650 from JPL), §6 module layout (`houses.py`, `chiron.py`). |
+| 0.4 | 2026-12-28 | Q4 = **major aspects only**; Q7 = **earlier offset + `ambiguous` flag + UI warning**; Q8 = **Google Geocoder first** with manual/centroid fallback (blocked on API key). §9 converted to a full Decision Log — **all questions resolved; spec ready for approval review.** |
+| 0.5 | 2026-12-28 | **§10 Project Standards added:** container-first Heroku delivery (container stack, `$PORT`, env-var config, data baked into image), multi-stage Dockerfile with **AGPL-containment enforcement** (pyswisseph only in `test` target), uv dependency groups, Compose profiles (`web`/`dev`/`test`) as the single image interface, frontend standards (Vite + React + TS, generated API types, plain CSS, no state lib), quality gates & secrets policy. Change Log renumbered to §11. |
+| 0.6 | 2026-12-29 | **Coupling review:** Heroku model revised to *portable core + thin adapter* — **zero Heroku files in the repo**; deploy via Heroku Container Registry from one CI job/`scripts/deploy_heroku.sh` (no `heroku.yml`, no `Procfile`; git-push route documented as optional alternative). Frontend: **Tailwind CSS accepted** (v1). Version control initialization owned by the project owner. |
+| 0.7 | 2026-12-29 | **Deploy target corrected: Coolify, not Heroku.** Heroku-friendliness retained as a *structural constraint* ($PORT, stateless, env-config, `/healthz`, data baked in) — satisfied automatically by the portable container core. No deploy scripts committed; Coolify configures `backend/Dockerfile` / target `prod` / port / health URL via its UI, recorded in `docs/DEPLOY.md`. `scripts/deploy_heroku.sh` removed from the tree. |
+| 0.8 | 2026-12-29 | **§11 Agentic Development Workflow added:** six subagents (architect, backend/frontend dev+test, engineer) with capability-tiered model assignments, permission boundaries (devs can't touch each other's trees or the contract), contract-first protocol (`openapi.yaml` as sole source of truth, engineer-only refactors), spawn topology (devs may spawn their own test agents; engineer spawned only by coordinator). Change Log renumbered to §12. |
+| 0.9 | 2026-12-29 | **§7 UI ratified:** single-screen wheel-centric layout (no routing), dark observatory theme, hover tooltips + table-row⇄wheel linking (no zoom in v1), About/Method view + inline deviation annotations (educational layer), **i18n via react-i18next with JSON resource files** (en + pt-BR in v1, key-parity test), accessibility floor (table = text equivalent of wheel). Agent config files created (§11.4). |
+| **1.0** | 2026-12-29 | **SPEC APPROVED** — implementation authorized. Kickoff: architect drafts `backend/openapi.yaml` (§11.2); data acquisition (constbnd.dat, DE440, Chiron table) proceeds in parallel. |
+| **1.1** | 2026-12-29 | **Contract-first review corrections:** §2 "13" enumeration fixed — **Scorpius added** (verified: the ecliptic crosses 13 constellations = 12 traditional + Ophiuchus); body count corrected to **12** (§3.5.5, §4, Q5); Chiron table **vendored** (10,812 monthly points, `SHA256SUMS` pinned) with verified coverage **1600–2500** → explicit null outside (§5); §8 geocoding non-goal reconciled (proxy = adapter layer); **§6.1 contract ratifications** added (12 items: tz XOR, DST flag split, vocab, identifiers, meta exemptions, defaults, contract extras). Data bootstrap `scripts/fetch_data.py` implemented (§5, §10.6). |
+| **1.2** | 2026-12-29 | **§10.7 Google Cloud integration specified** + `docs/GCP.md` runbook + `.env.example`. Executed: GCP project `<id redacted>` created, Geocoding API enabled (catalog id `geocoding-backend.googleapis.com`), key `astrolabio-geocoder` created (API-restricted) and stored in local `.env`. **Open:** billing account closed — key returns `REQUEST_DENIED` until owner attaches an open billing account (§10.7). Frontend milestone 1 completed (all gates green, 85 tests). |
+| **1.3** | 2026-12-29 | **Backend milestone 1 completed** (120 tests + 10 oracle, all gates green; 2026 transit dates match published IAU values, oracle ≤0.7″). **Coordinator decisions on its 5 escalated gaps:** (1) supported years **1550–2649** (kernel ends 2650-01-25 — measured); (2) `fetch_data.py` JD-label bug fixed + `chiron.csv` regenerated with true-JD labels; (3) Chiron table tail extended to 2500-12-31; (4) `meta.delta_t` = TT−UT1 wording (contract); (5) Skyfield `Time.P`/`Time.N` pitfall documented (§5.1). Contract bump to 0.3.0 routed to architect. |
+| **1.4** | 2026-12-29 | **Gap fixes landed:** contract **0.3.0** (parsed + frontend types regenerated); `chiron.csv` regenerated — 10,813 rows, true-JD(0h) labels, tail extended to 2500-12-31, SHA re-pinned; `JD_LABEL_CORRECTION` removed; year bound **1550–2649** enforced end-to-end; all backend gates green (120 + 10 oracle). §11.3 gains the session/model-stickiness rule (respawn after provider switches). **Milestone 2 opened:** FastAPI adapter + remaining core (backend), live data-swap (frontend). |
+| **1.5** | 2026-12-29 | **Frontend milestone 2 complete** (live data-swap, outage states, 121 tests, all gates green). Its contract review caught the mechanically-renumbered **edge-null defect** (Capricornus-2649 → correct: **Sagittarius-2649**, next ingress Capricornus ~Jan 20 2650 beyond supported coverage) → contract **0.3.1** (parsed, types regenerated), SPEC §6.1-1 corrected to match. |
+| **1.6** | 2026-12-29 | **§11.5 Codebase memory protocol:** all six agent prompts gain mandatory codebase-memory-mcp usage (index at session start, `search_graph`/`get_code_snippet`/`trace_path` before file reads, **reindex after every unit of work**, `check_index_coverage` before negative claims, honest fallback when MCP is absent). |
+| **1.7** | 2026-12-29 | **Backend milestone 2 complete** (core: ingresses/houses/aspects/dignities/birth/chart + FastAPI adapter; **199 tests + 27 oracle**, all gates green; oracle: ingress ≤60 s on 91/91, houses worst 0.048′ vs 0.5′ budget, equinox ~3 s). Its review corrected two SPEC prose errors (§4: equinox is λ=0 in **Pisces**, not "ingress into Aries"; §3.4: durations dominated by real constellation spans, not perihelion ordering) and ratified two behaviors (§6.1-13 polar Porphyry fallback; §6.1-14 FastAPI `/openapi.json` ≠ contract — `gen:api` reads the hand-authored yaml only). |
+| **1.8** | 2026-12-29 | **`guard` agent added** (§11.1/§11.4): read-only pre-commit safety checker — deny-list + secrets/PII scan, data/LFS policy (unlisted >10 MB → owner decision; de440.bsp must stay excluded), full gate suite, AGPL containment, `gen:api` freshness, runtime-network audit. Trigger: coordinator before "ready to commit" milestones + on demand; no git hooks (git remains fully owner-operated). |
+| **1.9** | 2026-12-29 | **§10.8 Bug register:** `docs/BUGS.md` created — append-only log of **human-found bugs only** (number, symptom, root cause, short fix, status); agent-found issues stay in changelog/escalations. Geocoder verified live end-to-end (billing attached; `docs/GCP.md` checklist complete except Coolify env var). |
+| **1.10** | 2026-12-29 | **First release engineering pass:** BUG #1 fixed (`{{year}}` interpolation, + latent `{{min}}/{{max}}`, class-wide guards, 124 frontend tests). **Git initialized** — owner explicitly delegated local VCS to the coordinator (reversing §10.1 owner-only rule; `git push` remains denied in `opencode.jsonc`). `.gitignore` expanded (Python/uv + Node defaults + data exclusions), `README.md` added (playful+instructive), SPEC status header synced to v1.9, GCP.md billing/key ids redacted per owner. **`guard` pre-commit verdict: READY (0 BLOCK)** → root commit `3809b1d` (113 files). |
+| **1.11** | 2026-12-29 | **GCP project id/number redacted** from all tracked files (owner decision — earlier redaction scope was too narrow). Root commit rewritten (amend + reflog expire + object prune): safe because no remote existed and nothing was ever pushed; the identifiers no longer exist anywhere in `.git`. |

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // Agentic workflow per docs/SPEC.md §11.
+  // Depth: coordinator → dev → test (dev agents spawn their own test agents).
+  "subagent_depth": 2,
+  // Version control: the owner delegated local git to the coordinator (2026-12-29,
+  // reversing the earlier owner-only rule — SPEC §10.1/§12). Pushing stays denied.
+  "permissions": [
+    { "action": "shell", "resource": "git push *", "effect": "deny" }
+  ]
+}
