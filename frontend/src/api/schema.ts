@@ -228,8 +228,8 @@ export interface components {
          * @example year_out_of_range
          * @enum {string}
          */
-        ApiErrorCode: "year_out_of_range" | "invalid_timezone" | "upstream_unavailable" | "internal_error";
-        /** @description Birth data as entered (SPEC §3.6). Wall-clock + zone, or wall-clock + fixed offset for historical periods without zone rules. */
+        ApiErrorCode: "year_out_of_range" | "invalid_timezone" | "timezone_unresolved" | "upstream_unavailable" | "internal_error";
+        /** @description Birth data as entered (SPEC §3.6). Wall-clock + zone, wall-clock + fixed offset for historical periods without zone rules, or wall-clock alone — then the zone is derived from latitude/longitude at chart time (SPEC §7.11 v3 / Q12; see SEMANTIC RULE above). */
         BirthInput: {
             /**
              * @description Naive wall-clock ISO 8601, no offset suffix ("2026-03-15T14:30" or with seconds/fraction), proleptic Gregorian (Python datetime semantics). Calendar validity and the supported range of the resolved instant (UTC years 1550..2649; instant ≤ 2649-12-31 23:59 UTC) are semantic checks (422 / 400 year_out_of_range respectively).
@@ -237,12 +237,12 @@ export interface components {
              */
             datetime_local: string;
             /**
-             * @description IANA zone name for zoneinfo (e.g. America/Sao_Paulo). Null when utc_offset_seconds is used.
+             * @description IANA zone name for zoneinfo (e.g. America/Sao_Paulo). Optional: at most one of tz / utc_offset_seconds may be present. Absent or null (with utc_offset_seconds also absent) -> the backend derives the zone from latitude/longitude at chart time. An explicit value is honored verbatim (share links rely on this). Null when utc_offset_seconds is used.
              * @example America/Sao_Paulo
              */
             tz?: string | null;
             /**
-             * @description Fixed UTC offset in seconds (historical zones without rules). Seconds, not minutes, so sub-minute LMT offsets are exact. Null when tz is used.
+             * @description Fixed UTC offset in seconds (historical zones without rules). Seconds, not minutes, so sub-minute LMT offsets are exact. Optional: at most one of tz / utc_offset_seconds may be present. Absent or null (with tz also absent) -> the backend derives the zone from latitude/longitude at chart time. An explicit value is honored verbatim (share links rely on this). Null when tz is used.
              * @example -11028
              */
             utc_offset_seconds?: number | null;
@@ -659,7 +659,7 @@ export interface operations {
                     "application/json": components["schemas"]["ChartResponse"];
                 };
             };
-            /** @description Semantic rejection: code year_out_of_range (resolved instant outside supported years 1550..2649 — i.e. after 2649-12-31 23:59 UTC — supported_year_min/max present) or invalid_timezone (unknown IANA zone). */
+            /** @description Semantic rejection: code year_out_of_range (resolved instant outside supported years 1550..2649 — i.e. after 2649-12-31 23:59 UTC — supported_year_min/max present), invalid_timezone (unknown explicit IANA zone), or timezone_unresolved (neither tz nor utc_offset_seconds present and no IANA zone covers the coordinates — e.g. open ocean; a resolver miss or exception alike). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -668,7 +668,7 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorResponse"];
                 };
             };
-            /** @description Schema validation failure (ValidationErrorResponse: malformed datetime_local, lat/lon out of bounds, unknown house_system, tz/utc_offset_seconds exclusivity violated). */
+            /** @description Schema validation failure (ValidationErrorResponse: malformed datetime_local, lat/lon out of bounds, unknown house_system, both tz and utc_offset_seconds present — at most one is allowed; neither present is valid and derives the zone from the coordinates). */
             422: {
                 headers: {
                     [name: string]: unknown;

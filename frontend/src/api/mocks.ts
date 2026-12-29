@@ -434,14 +434,38 @@ export function shiftNaiveToUtcIso(naive: string, offsetSeconds: number): string
 }
 
 /**
+ * Tiny test-only stand-in for the backend's coordinate→zone resolver (SPEC
+ * §7.11 v3): the frontend transmits no tz for fresh entries, so the mock chart
+ * derives a zone from lat/lon to keep the default New York DST fixture honest.
+ */
+function deriveMockZone(latitude: number, longitude: number): string | null {
+  if (Math.abs(latitude - 40.7128) <= 1 && Math.abs(longitude + 74.006) <= 1) {
+    return 'America/New_York';
+  }
+  if (Math.abs(latitude + 23.5505) <= 1 && Math.abs(longitude + 46.6333) <= 1) {
+    return 'America/Sao_Paulo';
+  }
+  if (Math.abs(latitude - 38.7223) <= 1 && Math.abs(longitude + 9.1393) <= 1) {
+    return 'Europe/Lisbon';
+  }
+  return null;
+}
+
+/**
  * Mock birth resolution (SPEC §3.6 / Q7): resolves to the earlier offset by
  * default; `America/New_York` 2026-11-01T01:30 (fall-back fold → ambiguous)
  * and 2026-03-08T02:30 (spring-forward gap → nonexistent) are special-cased so
- * the DST banner + one-click override can be exercised end-to-end.
+ * the DST banner + one-click override can be exercised end-to-end. When the
+ * request carries neither tz nor utc_offset_seconds (contract 0.5.0), the
+ * zone is derived from the coordinates.
  */
 export function resolveMockBirth(input: BirthInput): ResolvedBirth {
   const naive = input.datetime_local;
-  const tz = input.tz ?? null;
+  const hasOffset = input.utc_offset_seconds !== null && input.utc_offset_seconds !== undefined;
+  let tz = input.tz ?? null;
+  if (!hasOffset && tz === null) {
+    tz = deriveMockZone(input.latitude, input.longitude);
+  }
   const preference = input.offset_preference ?? 'earlier';
   let offsetSeconds: number;
   let ambiguous = false;

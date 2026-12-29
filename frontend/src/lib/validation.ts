@@ -3,8 +3,15 @@
  * Mirrors the contract's constraints so most mistakes never reach the server:
  * - datetime_local pattern (naive wall clock, seconds optional),
  * - calendar validity + supported year range from /api/capabilities,
- * - tz XOR utc_offset_seconds (exactly one is sent),
- * - latitude [-90, 90], longitude [-180, 180], offset seconds [-43200, 50400].
+ * - latitude [-90, 90], longitude [-180, 180].
+ *
+ * Timezone (SPEC §7.11 v3, contract 0.5.0): the form has NO timezone input.
+ * Hidden `tzMode`/`tz`/`offsetSeconds` values exist only for share-link
+ * hydration (payload v1 carries a tz/offset tail): a hydrated valid value is
+ * sent verbatim (at most one of `tz` / `utc_offset_seconds`); when both are
+ * empty/absent the request omits both keys and the backend derives the zone
+ * from latitude/longitude at chart time. There are no tz/offset validation
+ * errors anymore.
  * Error values are i18n keys under `input.errors.*`.
  */
 import type { BirthInput, ChartRequest, HouseSystem, OffsetPreference } from '../api/types';
@@ -115,30 +122,20 @@ export function validateBirthForm(
   const datetime = validateDateTimeLocal(values.datetimeLocal, limits);
   if (datetime.key) errors.datetimeLocal = datetime.key;
 
+  // Hidden share-hydrated timezone state (never rendered, never editable).
+  // A valid hydrated value is honored verbatim; empty/invalid hidden state is
+  // omitted so the backend derives the zone from the coordinates (contract
+  // 0.5.0). Only the branch selected by tzMode can ever be sent → XOR holds.
   let tzValue: string | null = null;
   let offsetValue: number | null = null;
   if (values.tzMode === 'iana') {
     const tz = values.tz.trim();
-    if (!tz) {
-      errors.tz = 'input.errors.tzRequired';
-    } else if (!isValidIanaZone(tz)) {
-      errors.tz = 'input.errors.tzInvalid';
-    } else {
-      tzValue = tz;
-    }
+    if (tz !== '' && isValidIanaZone(tz)) tzValue = tz;
   } else {
     const raw = values.offsetSeconds.trim();
-    if (!raw) {
-      errors.offsetSeconds = 'input.errors.offsetRequired';
-    } else if (!INTEGER_PATTERN.test(raw)) {
-      errors.offsetSeconds = 'input.errors.offsetInvalid';
-    } else {
+    if (INTEGER_PATTERN.test(raw)) {
       const parsed = Number(raw);
-      if (parsed < OFFSET_MIN_SECONDS || parsed > OFFSET_MAX_SECONDS) {
-        errors.offsetSeconds = 'input.errors.offsetRange';
-      } else {
-        offsetValue = parsed;
-      }
+      if (parsed >= OFFSET_MIN_SECONDS && parsed <= OFFSET_MAX_SECONDS) offsetValue = parsed;
     }
   }
 
@@ -168,22 +165,18 @@ export function validateBirthForm(
     return { request: null, errors };
   }
 
+  const baseBirth = {
+    datetime_local: datetime.normalized ?? values.datetimeLocal.trim(),
+    latitude,
+    longitude,
+    altitude_m: 0,
+  };
   const birth: BirthInput =
-    values.tzMode === 'iana'
-      ? {
-          datetime_local: datetime.normalized ?? values.datetimeLocal.trim(),
-          tz: tzValue,
-          latitude,
-          longitude,
-          altitude_m: 0,
-        }
-      : {
-          datetime_local: datetime.normalized ?? values.datetimeLocal.trim(),
-          utc_offset_seconds: offsetValue,
-          latitude,
-          longitude,
-          altitude_m: 0,
-        };
+    tzValue !== null
+      ? { ...baseBirth, tz: tzValue }
+      : offsetValue !== null
+        ? { ...baseBirth, utc_offset_seconds: offsetValue }
+        : baseBirth;
 
   return {
     request: { birth, house_system: values.houseSystem },

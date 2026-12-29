@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { mockCapabilities, mockChart } from './api/mocks';
 import type { ChartRequest } from './api/types';
+import { changeLanguage } from './i18n';
 import { DEFAULT_BIRTH_FORM_VALUES } from './lib/formDefaults';
 import { browserTimeZone } from './lib/format';
 import { decodeShareHash, encodeShareToken } from './lib/share';
@@ -23,6 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  void changeLanguage('en');
   vi.unstubAllGlobals();
   // Share tests stub Web Share / clipboard on navigator; always restore.
   Reflect.deleteProperty(navigator, 'clipboard');
@@ -42,6 +44,18 @@ function mockShare(share: (data: { url: string }) => Promise<void>): void {
 async function renderApp(): Promise<void> {
   render(<App />);
   await screen.findByTestId('chart-wheel', {}, { timeout: 3000 });
+}
+
+/** Default mock chart response → share payload values (derived NY zone). */
+const DEFAULT_CHART_SHARE_VALUES: BirthFormValues = {
+  ...DEFAULT_BIRTH_FORM_VALUES,
+  tzMode: 'iana',
+  tz: 'America/New_York',
+  offsetSeconds: '',
+};
+
+function shareHash(values: BirthFormValues): string {
+  return `#c=${encodeShareToken(values) as string}`;
 }
 
 describe('App (single screen, SPEC §7, live data path)', () => {
@@ -91,7 +105,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(screen.queryByTestId('demo-notice')).not.toBeInTheDocument();
   });
 
-  it('sends contract-shaped requests over the live API (v0.3.0)', async () => {
+  it('sends contract-shaped requests over the live API (v0.5.0)', async () => {
     await renderApp();
 
     const capsCall = api.callsTo('/api/capabilities')[0];
@@ -115,7 +129,6 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(chartCall?.body).toEqual({
       birth: {
         datetime_local: '2026-11-01T01:30:00',
-        tz: 'America/New_York',
         latitude: 40.7128,
         longitude: -74.006,
         altitude_m: 0,
@@ -123,6 +136,10 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       },
       house_system: 'placidus',
     });
+    // Fresh entry: no timezone in the form and none sent — backend derives it.
+    const firstBirth = (chartCall?.body as ChartRequest).birth;
+    expect(firstBirth).not.toHaveProperty('tz');
+    expect(firstBirth).not.toHaveProperty('utc_offset_seconds');
 
     // GET /api/ingress: year + browser tz so ingress_local is rendered in-zone
     const ingressCalls = api.callsTo('/api/ingress');
@@ -247,9 +264,9 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     await renderApp();
 
     const datetimeInput = screen.getByLabelText('Local date & time (wall clock)');
-    expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
 
-    // The default fixture is 2026-11-01T01:30 in America/New_York — the DST fall-back fold.
+    // The default fixture is 2026-11-01T01:30 at New York coordinates — the
+    // DST fall-back fold once the backend derives America/New_York from lat/lon.
     const initialBanner = await screen.findByTestId('dst-banner', {}, { timeout: 3000 });
     expect(initialBanner).toHaveTextContent('Ambiguous local time (DST fall-back)');
 
@@ -286,8 +303,8 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(chartCalls).toHaveLength(4);
     const overrideBody = chartCalls.at(-1)?.body as ChartRequest;
     expect(overrideBody.birth.offset_preference).toBe('later');
-    expect(overrideBody.birth.tz).toBe('America/New_York');
-    expect(overrideBody.birth.utc_offset_seconds).toBeUndefined();
+    expect(overrideBody.birth).not.toHaveProperty('tz');
+    expect(overrideBody.birth).not.toHaveProperty('utc_offset_seconds');
     expect(overrideBody.house_system).toBe('placidus');
 
     // The resolved birth shown in the Provenance tab reflects the override
@@ -434,16 +451,9 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     fireEvent.change(latInput, { target: { value: '-23.55' } });
     expect(screen.queryByText('Enter a latitude.')).not.toBeInTheDocument();
 
-    // Fixed-offset mode validates the seconds range
-    fireEvent.click(screen.getByLabelText('Fixed UTC offset'));
-    const offsetInput = screen.getByLabelText('UTC offset (seconds)');
-    fireEvent.change(offsetInput, { target: { value: '999999' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Compute chart' }));
-    expect(
-      await screen.findByText(
-        'The offset must be between −43200 and 50400 seconds (−12 h to +14 h).',
-      ),
-    ).toBeInTheDocument();
+    // There is no timezone input to validate anymore (SPEC §7.11 v3).
+    expect(screen.queryByLabelText(/IANA time zone/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/UTC offset/i)).not.toBeInTheDocument();
 
     // Equal houses carry the convention flag
     fireEvent.change(screen.getByLabelText('House system'), { target: { value: 'equal' } });
@@ -748,7 +758,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(screen.getByTestId('wheel-tooltip')).toHaveTextContent('Aries');
   });
 
-  it('share button builds the URL from current form state, syncs location.hash and copies to the clipboard (SPEC §7.10)', async () => {
+  it('share button builds the URL from the last successful chart response, syncs location.hash and copies (SPEC §7.10 amended)', async () => {
     const user = userEvent.setup();
     const writeText = vi.fn().mockResolvedValue(undefined);
     mockClipboard(writeText);
@@ -762,31 +772,75 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(shareButton).toBeEnabled();
     expect(shareButton).toHaveAttribute('aria-describedby', 'share-privacy');
 
-    // Change fields first: the token must be built from the CURRENT form state
+    // Editing the form WITHOUT recomputing must not change the token: it still
+    // reflects the last successful chart (link agrees with the rendered chart).
     fireEvent.change(screen.getByLabelText('House system'), { target: { value: 'koch' } });
     fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
+    fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '-46.63' } });
     await user.click(shareButton);
 
     const feedback = await screen.findByTestId('share-feedback');
     expect(feedback).toHaveTextContent('Link copied to the clipboard.');
 
-    const expectedToken = encodeShareToken({
-      ...DEFAULT_BIRTH_FORM_VALUES,
-      houseSystem: 'koch',
-      latitude: '-23.55',
-    }) as string;
-    const expectedUrl = `${window.location.origin}${window.location.pathname}#c=${expectedToken}`;
+    const firstToken = encodeShareToken(DEFAULT_CHART_SHARE_VALUES) as string;
+    const firstUrl = `${window.location.origin}${window.location.pathname}#c=${firstToken}`;
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(writeText).toHaveBeenCalledWith(expectedUrl);
-    expect(window.location.hash).toBe(`#c=${expectedToken}`);
+    expect(writeText).toHaveBeenCalledWith(firstUrl);
+    expect(window.location.hash).toBe(`#c=${firstToken}`);
     expect(decodeShareHash(window.location.hash)).toMatchObject({
-      houseSystem: 'koch',
-      latitude: '-23.55',
+      houseSystem: 'placidus',
+      latitude: '40.7128',
       longitude: '-74.006',
       tzMode: 'iana',
       tz: 'America/New_York',
       datetimeLocal: '2026-11-01T01:30:00',
     });
+
+    // After recomputing, the token follows the new successful response —
+    // including the zone the backend derived from the new coordinates.
+    await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+    await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(2));
+    await screen.findByText(/houses: Koch/);
+    await user.click(shareButton);
+
+    const secondToken = encodeShareToken({
+      datetimeLocal: '2026-11-01T01:30:00',
+      tzMode: 'iana',
+      tz: 'America/Sao_Paulo',
+      offsetSeconds: '',
+      latitude: '-23.55',
+      longitude: '-46.63',
+      houseSystem: 'koch',
+    }) as string;
+    const secondUrl = `${window.location.origin}${window.location.pathname}#c=${secondToken}`;
+    expect(writeText).toHaveBeenLastCalledWith(secondUrl);
+    expect(window.location.hash).toBe(`#c=${secondToken}`);
+    expect(decodeShareHash(window.location.hash)).toMatchObject({
+      houseSystem: 'koch',
+      latitude: '-23.55',
+      longitude: '-46.63',
+      tzMode: 'iana',
+      tz: 'America/Sao_Paulo',
+    });
+  });
+
+  it('builds the share token from the response ResolvedBirth.tz, not from hidden form state', async () => {
+    api = installApiFetch({
+      chart: (call) => {
+        const base = mockChart(call.body as ChartRequest);
+        return jsonReply({ ...base, birth: { ...base.birth, tz: 'Asia/Tokyo' } });
+      },
+    });
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    mockClipboard(writeText);
+    await renderApp();
+
+    // Fresh form has no hidden tz at all; the response resolved zone wins.
+    await user.click(screen.getByRole('button', { name: 'Share chart link' }));
+    await screen.findByTestId('share-feedback');
+    const decoded = decodeShareHash(window.location.hash);
+    expect(decoded).toMatchObject({ tzMode: 'iana', tz: 'Asia/Tokyo' });
   });
 
   it('prefers navigator.share on mobile and does not touch the clipboard', async () => {
@@ -801,7 +855,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     const feedback = await screen.findByTestId('share-feedback');
     expect(feedback).toHaveTextContent('Link shared.');
 
-    const expectedToken = encodeShareToken(DEFAULT_BIRTH_FORM_VALUES) as string;
+    const expectedToken = encodeShareToken(DEFAULT_CHART_SHARE_VALUES) as string;
     const expectedUrl = `${window.location.origin}${window.location.pathname}#c=${expectedToken}`;
     expect(share).toHaveBeenCalledTimes(1);
     expect(share).toHaveBeenCalledWith({ url: expectedUrl });
@@ -819,7 +873,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     await user.click(screen.getByRole('button', { name: 'Share chart link' }));
 
     const input = await screen.findByTestId('share-url-input');
-    const expectedToken = encodeShareToken(DEFAULT_BIRTH_FORM_VALUES) as string;
+    const expectedToken = encodeShareToken(DEFAULT_CHART_SHARE_VALUES) as string;
     expect(input).toHaveValue(
       `${window.location.origin}${window.location.pathname}#c=${expectedToken}`,
     );
@@ -839,26 +893,96 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Share chart link' }));
 
     const input = await screen.findByTestId('share-url-input');
-    const expectedToken = encodeShareToken(DEFAULT_BIRTH_FORM_VALUES) as string;
+    const expectedToken = encodeShareToken(DEFAULT_CHART_SHARE_VALUES) as string;
     expect(input).toHaveValue(
       `${window.location.origin}${window.location.pathname}#c=${expectedToken}`,
     );
     expect(window.location.hash).toBe(`#c=${expectedToken}`);
   });
 
-  it('disables sharing while the form is incomplete and explains why', async () => {
-    await renderApp();
+  it('disables sharing until the first chart compute succeeds, then enables it', async () => {
+    const pending: Array<() => void> = [];
+    api = installApiFetch({
+      chart: (call) =>
+        new Promise((resolve) => {
+          pending.push(() => resolve(jsonReply(mockChart(call.body as ChartRequest))));
+        }),
+    });
+    render(<App />);
     const shareButton = screen.getByRole('button', { name: 'Share chart link' });
-    expect(shareButton).toBeEnabled();
 
-    fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '' } });
+    await waitFor(() => expect(pending).toHaveLength(1));
     expect(shareButton).toBeDisabled();
     expect(
       screen.getByText('Complete the birth data to create a shareable link.'),
     ).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '10' } });
+    pending[0]?.();
+    await screen.findByTestId('chart-wheel', {}, { timeout: 3000 });
     expect(shareButton).toBeEnabled();
+    expect(
+      screen.queryByText('Complete the birth data to create a shareable link.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('disables sharing after a failed compute (there is no chart to share)', async () => {
+    api = installApiFetch({
+      chart: () => jsonReply({ code: 'timezone_unresolved', detail: 'ocean' }, 400),
+    });
+    render(<App />);
+
+    await screen.findByTestId('chart-error', {}, { timeout: 2000 });
+    expect(screen.getByRole('button', { name: 'Share chart link' })).toBeDisabled();
+    expect(
+      screen.getByText('Complete the birth data to create a shareable link.'),
+    ).toBeInTheDocument();
+  });
+
+  it('disables sharing after a failure that follows a successful chart, then re-enables on recompute with the new response zone', async () => {
+    let failNext = false;
+    api = installApiFetch({
+      chart: (call) => {
+        if (failNext) {
+          return jsonReply({ code: 'timezone_unresolved', detail: 'ocean' }, 400);
+        }
+        const base = mockChart(call.body as ChartRequest);
+        return jsonReply({ ...base, birth: { ...base.birth, tz: 'Asia/Tokyo' } });
+      },
+    });
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    mockClipboard(writeText);
+    await renderApp();
+
+    const shareButton = screen.getByRole('button', { name: 'Share chart link' });
+    expect(shareButton).toBeEnabled();
+
+    // A computed chart is lost on a failed recompute → no chart to share.
+    failNext = true;
+    await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+    await screen.findByTestId('chart-error', {}, { timeout: 2000 });
+    expect(shareButton).toBeDisabled();
+    expect(
+      screen.getByText('Complete the birth data to create a shareable link.'),
+    ).toBeInTheDocument();
+
+    // Successful recompute restores sharing and the token decodes to the
+    // response's resolved zone (Asia/Tokyo), not to hidden form state.
+    failNext = false;
+    await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+    await waitFor(() => expect(shareButton).toBeEnabled());
+    expect(
+      screen.queryByText('Complete the birth data to create a shareable link.'),
+    ).not.toBeInTheDocument();
+    await user.click(shareButton);
+    await screen.findByTestId('share-feedback');
+    expect(decodeShareHash(window.location.hash)).toMatchObject({
+      tzMode: 'iana',
+      tz: 'Asia/Tokyo',
+      latitude: '40.7128',
+      longitude: '-74.006',
+      houseSystem: 'placidus',
+    });
   });
 
   it('hydrates the form from a #c= link (fixed-offset mode) before the first-load compute and fires the chart request', async () => {
@@ -881,8 +1005,9 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     // datetime-local input omits zero seconds in its displayed value; the
     // request body below still carries the full second precision.
     expect(screen.getByLabelText('Local date & time (wall clock)')).toHaveValue('1900-01-01T12:00');
-    expect(screen.getByLabelText('Fixed UTC offset')).toBeChecked();
-    expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-11028');
+    // The offset is hidden state only — nothing rendered in the form.
+    expect(screen.queryByLabelText(/UTC offset/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5505');
     expect(screen.getByLabelText('Longitude (°)')).toHaveValue('-46.6333');
     expect(screen.getByLabelText('House system')).toHaveValue('koch');
@@ -902,6 +1027,17 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     });
     // The hash stays in the address bar (single-page app; never cleared)
     expect(window.location.hash).toBe(`#c=${token}`);
+
+    // Sharing the offset-mode chart round-trips the response's resolved offset
+    // (ResolvedBirth.tz is null + utc_offset_seconds = -11028 → tz_mode=1 tail).
+    fireEvent.click(screen.getByRole('button', { name: 'Share chart link' }));
+    expect(window.location.hash).toBe(`#c=${token}`);
+    expect(decodeShareHash(window.location.hash)).toMatchObject({
+      tzMode: 'offset',
+      tz: '',
+      offsetSeconds: '-11028',
+      houseSystem: 'koch',
+    });
   });
 
   it('hydrates an IANA-mode link with second precision, coordinates and house system', async () => {
@@ -920,7 +1056,8 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     render(<App />);
     await screen.findByTestId('chart-wheel', {}, { timeout: 3000 });
 
-    expect(screen.getByLabelText('IANA time zone')).toHaveValue('Europe/Lisbon');
+    // Hydrated tz is hidden: never rendered, never editable.
+    expect(screen.queryByLabelText(/IANA time zone/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Local date & time (wall clock)')).toHaveValue(
       '2026-03-15T14:30:45',
     );
@@ -940,6 +1077,15 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       house_system: 'campanus',
     });
     expect(window.location.hash).toBe(`#c=${token}`);
+
+    // Sharing re-encodes the response's ResolvedBirth.tz (Europe/Lisbon).
+    fireEvent.click(screen.getByRole('button', { name: 'Share chart link' }));
+    expect(window.location.hash).toBe(`#c=${token}`);
+    expect(decodeShareHash(window.location.hash)).toMatchObject({
+      tzMode: 'iana',
+      tz: 'Europe/Lisbon',
+      houseSystem: 'campanus',
+    });
   });
 
   it('ignores an invalid #c= token and keeps the default birth behaviour (no error UI)', async () => {
@@ -947,22 +1093,23 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     await renderApp();
 
     expect(screen.getByLabelText('Local date & time (wall clock)')).toHaveValue('2026-11-01T01:30');
-    expect(screen.getByLabelText('IANA time zone')).toHaveValue(DEFAULT_BIRTH_FORM_VALUES.tz);
+    expect(screen.queryByLabelText(/IANA time zone/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText('Latitude (°)')).toHaveValue(DEFAULT_BIRTH_FORM_VALUES.latitude);
     expect(screen.getByLabelText('Longitude (°)')).toHaveValue(DEFAULT_BIRTH_FORM_VALUES.longitude);
     expect(screen.getByLabelText('House system')).toHaveValue(
       DEFAULT_BIRTH_FORM_VALUES.houseSystem,
     );
     expect(api.callsTo('/api/chart')).toHaveLength(1);
-    expect((api.callsTo('/api/chart')[0]?.body as ChartRequest).birth.datetime_local).toBe(
-      DEFAULT_BIRTH_FORM_VALUES.datetimeLocal,
-    );
+    const defaultBirth = (api.callsTo('/api/chart')[0]?.body as ChartRequest).birth;
+    expect(defaultBirth.datetime_local).toBe(DEFAULT_BIRTH_FORM_VALUES.datetimeLocal);
+    expect(defaultBirth).not.toHaveProperty('tz');
+    expect(defaultBirth).not.toHaveProperty('utc_offset_seconds');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     // The foreign/invalid hash is simply ignored — not cleared, no error
     expect(window.location.hash).toBe('#c=this-is-not-a-valid-token');
   });
 
-  describe('timezone derivation from geocode pick (SPEC §7.11, amended 2026-12-29)', () => {
+  describe('timezone block removed from the form (SPEC §7.11 v3, contract 0.5.0)', () => {
     function installGeocode(result: Record<string, unknown>): void {
       api = installApiFetch({
         geocode: () =>
@@ -991,198 +1138,275 @@ describe('App (single screen, SPEC §7, live data path)', () => {
       await user.click(option);
     }
 
-    it('replaces the tz input with a read-only badge on a pick with a zone (no override affordance)', async () => {
+    function expectNoTimezoneControls(): void {
+      const form = screen
+        .getByRole('button', { name: /Compute chart|Calcular mapa/ })
+        .closest('form');
+      expect(form).not.toBeNull();
+      const scope = form as HTMLElement;
+
+      for (const name of [
+        /IANA time zone/i,
+        /time zone input/i,
+        /IANA zone/i,
+        /time zone derived/i,
+        /UTC offset/i,
+        /Fixed UTC offset/i,
+        /offset \(seconds\)/i,
+        /fuso horário/i,
+        /deslocamento UTC/i,
+      ]) {
+        expect(screen.queryByLabelText(name), String(name)).not.toBeInTheDocument();
+        expect(
+          within(scope).queryByRole('textbox', { name }),
+          String(name),
+        ).not.toBeInTheDocument();
+        expect(
+          within(scope).queryByRole('combobox', { name }),
+          String(name),
+        ).not.toBeInTheDocument();
+        expect(
+          within(scope).queryByRole('spinbutton', { name }),
+          String(name),
+        ).not.toBeInTheDocument();
+      }
+      // No control named after any removed timezone field, no tz-mode radio,
+      // no badge/testid, no suggestions datalist, no legacy copy in the form.
+      expect(
+        scope.querySelector('[name="tz-mode"], [name="tz"], [name="offsetSeconds"]'),
+      ).toBeNull();
+      expect(scope.querySelector('[aria-label*="time zone" i], [aria-label*="fuso" i]')).toBeNull();
+      expect(scope.querySelector('[placeholder*="America/" i]')).toBeNull();
+      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      expect(within(scope).queryByRole('radio')).not.toBeInTheDocument();
+      expect(document.getElementById('birth-tz')).toBeNull();
+      expect(document.getElementById('birth-offsetSeconds')).toBeNull();
+      expect(document.getElementById('tz-suggestions')).toBeNull();
+      expect(document.querySelector('input[name="tz-mode"]')).toBeNull();
+      expect(document.querySelector('datalist')).toBeNull();
+      expect(scope.textContent ?? '').not.toMatch(
+        /IANA time zone|Time zone derived from location|UTC offset \(seconds\)/i,
+      );
+    }
+
+    it('renders no timezone input, selector or badge anywhere in the form (both locales)', async () => {
+      await renderApp();
+      expectNoTimezoneControls();
+      // The labels/ids of all remaining form controls are the only ones present.
+      expect(screen.getByLabelText('Local date & time (wall clock)')).toBeInTheDocument();
+      expect(screen.getByLabelText('Address search (optional)')).toBeInTheDocument();
+      expect(screen.getByLabelText('Latitude (°)')).toBeInTheDocument();
+      expect(screen.getByLabelText('Longitude (°)')).toBeInTheDocument();
+      expect(screen.getByLabelText('House system')).toBeInTheDocument();
+
+      // The invariant holds in the other locale too (no translated tz badge/label).
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Português (Brasil)' }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Calcular mapa' })).toBeInTheDocument(),
+      );
+      expectNoTimezoneControls();
+      await userEvent.setup().click(screen.getByRole('button', { name: 'English' }));
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: 'Compute chart' })).toBeInTheDocument(),
+      );
+    });
+
+    it('places the address search first with lat/lon fields directly below it (SPEC §7.1)', async () => {
+      await renderApp();
+      const datetime = screen.getByLabelText('Local date & time (wall clock)');
+      const address = screen.getByLabelText('Address search (optional)');
+      const latitude = screen.getByLabelText('Latitude (°)');
+      const longitude = screen.getByLabelText('Longitude (°)');
+      const houseSystem = screen.getByLabelText('House system');
+      const follows = (first: Element, second: Element): boolean =>
+        Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+      expect(follows(datetime, address)).toBe(true);
+      expect(follows(address, latitude)).toBe(true);
+      expect(follows(latitude, longitude)).toBe(true);
+      expect(follows(longitude, houseSystem)).toBe(true);
+    });
+
+    it('validates a fresh manual entry (no timezone anywhere) and posts without tz keys', async () => {
+      const user = userEvent.setup();
+      await renderApp();
+
+      const firstBirth = (api.callsTo('/api/chart')[0]?.body as ChartRequest).birth;
+      expect(firstBirth).not.toHaveProperty('tz');
+      expect(firstBirth).not.toHaveProperty('utc_offset_seconds');
+
+      fireEvent.change(screen.getByLabelText('Local date & time (wall clock)'), {
+        target: { value: '1999-05-05T10:00:00' },
+      });
+      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
+      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '-46.63' } });
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+
+      await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(2));
+      const secondBirth = (api.callsTo('/api/chart')[1]?.body as ChartRequest).birth;
+      expect(secondBirth.datetime_local).toBe('1999-05-05T10:00:00');
+      expect(secondBirth.latitude).toBe(-23.55);
+      expect(secondBirth.longitude).toBe(-46.63);
+      expect(secondBirth).not.toHaveProperty('tz');
+      expect(secondBirth).not.toHaveProperty('utc_offset_seconds');
+      // No tz validation error is rendered (validation dropped tz requirements).
+      const form = screen.getByRole('button', { name: 'Compute chart' }).closest('form');
+      expect(form?.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    });
+
+    it('geocode pick fills coordinates only, ignores time_zone, and posts without tz keys', async () => {
       installGeocode({ time_zone: 'America/Sao_Paulo' });
       const user = userEvent.setup();
       await renderApp();
       const chartCallsBefore = api.callsTo('/api/chart').length;
 
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
       await searchAndPick(user);
 
-      // Badge replaces the input in the same slot, with an accessible name.
-      const badge = screen.getByTestId('derived-timezone-badge');
-      expect(badge).toHaveTextContent('America/Sao_Paulo');
-      expect(badge).toHaveAccessibleName('Time zone derived from location: America/Sao_Paulo');
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
+      expectNoTimezoneControls();
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
       expect(screen.getByLabelText('Longitude (°)')).toHaveValue('-46.6559');
       // Never auto-submitted: picking only fills the form.
       expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore);
 
-      // No override affordance anywhere: the badge is static text, not a
-      // control, and its tz block contains no input/button/link/select/menu.
-      expect(badge.tagName).toBe('P');
-      expect(badge).not.toHaveAttribute('tabindex');
-      expect(badge).not.toHaveAttribute('contenteditable');
-      const badgeBlock = badge.parentElement as HTMLElement;
-      expect(within(badgeBlock).queryByRole('textbox')).not.toBeInTheDocument();
-      expect(within(badgeBlock).queryByRole('button')).not.toBeInTheDocument();
-      expect(within(badgeBlock).queryByRole('link')).not.toBeInTheDocument();
-      expect(within(badgeBlock).queryByRole('combobox')).not.toBeInTheDocument();
-      expect(within(badgeBlock).queryByRole('menu')).not.toBeInTheDocument();
-      expect(badgeBlock.querySelectorAll('input, button, a, select, textarea')).toHaveLength(0);
-      expect(
-        screen.queryByRole('button', { name: /zone|adjust|override|edit/i }),
-      ).not.toBeInTheDocument();
-      // No datalist of zone overrides remains mounted in the input panel.
-      expect(document.getElementById('tz-suggestions')).not.toBeInTheDocument();
-
-      // The hidden derived value still validates and reaches the chart request.
       await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      const lastChartCall = api.callsTo('/api/chart').at(-1);
-      expect(lastChartCall?.body).toMatchObject({
-        birth: { tz: 'America/Sao_Paulo', latitude: -23.5614, longitude: -46.6559 },
-      });
+      await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore + 1));
+      const lastBirth = (api.callsTo('/api/chart').at(-1)?.body as ChartRequest).birth;
+      expect(lastBirth).toMatchObject({ latitude: -23.5614, longitude: -46.6559 });
+      expect(lastBirth).not.toHaveProperty('tz');
+      expect(lastBirth).not.toHaveProperty('utc_offset_seconds');
     });
 
-    it('shows the derived zone in the Provenance tab while badged', async () => {
-      installGeocode({ time_zone: 'America/Sao_Paulo' });
-      const user = userEvent.setup();
-      await renderApp();
-
-      await searchAndPick(user);
-      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
-
-      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      await user.click(screen.getByRole('tab', { name: 'Provenance' }));
-
-      // Provenance displays the same form state: the derived tz reached /api/chart
-      // and is reflected in the resolved-birth Zone row.
-      expect(api.callsTo('/api/chart').at(-1)?.body).toMatchObject({
-        birth: { tz: 'America/Sao_Paulo' },
-      });
-      const zoneRow = screen.getByText('Zone').closest('div');
-      expect(zoneRow).toHaveTextContent('America/Sao_Paulo');
-      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
-    });
-
-    it('shows the editable tz input when time_zone is null', async () => {
+    it('geocode pick with time_zone null still works and never shows a timezone control', async () => {
       installGeocode({ time_zone: null });
       const user = userEvent.setup();
       await renderApp();
 
       await searchAndPick(user);
 
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
+      expectNoTimezoneControls();
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
     });
 
-    it('shows the editable tz input when time_zone is absent from the payload', async () => {
-      installGeocode({});
+    it('keeps sending a hydrated share-link tz verbatim even after a manual coordinate edit', async () => {
+      const sharedValues: BirthFormValues = {
+        datetimeLocal: '2026-03-15T14:30:45',
+        tzMode: 'iana',
+        tz: 'Europe/Lisbon',
+        offsetSeconds: '0',
+        latitude: '38.7223',
+        longitude: '-9.1393',
+        houseSystem: 'campanus',
+      };
+      window.location.hash = shareHash(sharedValues);
       const user = userEvent.setup();
       await renderApp();
+      expectNoTimezoneControls();
 
-      await searchAndPick(user);
+      // First-load compute carried the hydrated tz verbatim.
+      expect(api.callsTo('/api/chart')[0]?.body).toEqual({
+        birth: {
+          datetime_local: '2026-03-15T14:30:45',
+          tz: 'Europe/Lisbon',
+          latitude: 38.7223,
+          longitude: -9.1393,
+          altitude_m: 0,
+          offset_preference: 'earlier',
+        },
+        house_system: 'campanus',
+      });
 
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
-      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
-    });
-
-    it('shows the editable tz input when time_zone is an empty string', async () => {
-      installGeocode({ time_zone: '' });
-      const user = userEvent.setup();
-      await renderApp();
-
-      await searchAndPick(user);
-
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
-    });
-
-    it('reverts the badge to the editable input when coordinates are edited by hand after a pick', async () => {
-      installGeocode({ time_zone: 'America/Sao_Paulo' });
-      const user = userEvent.setup();
-      await renderApp();
-
-      await searchAndPick(user);
-      expect(screen.getByTestId('derived-timezone-badge')).toBeInTheDocument();
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
-
-      // Manual latitude edit → stale badge would lie, so the input returns.
+      // Editing the coordinates after hydration keeps the hydrated tz — it is
+      // still the user's explicit choice from the link.
       fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      const tzInput = screen.getByLabelText('IANA time zone');
-      expect(tzInput).toHaveValue('America/Sao_Paulo');
-      expect(tzInput).not.toBeDisabled();
-
-      // Another pick re-badges; a manual longitude edit reverts again.
-      await searchAndPick(user);
-      expect(screen.getByTestId('derived-timezone-badge')).toBeInTheDocument();
-      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '-46.6' } });
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      const restored = screen.getByLabelText('IANA time zone');
-      expect(restored).toHaveValue('America/Sao_Paulo');
-
-      // The now-editable field can be changed and is used on submit.
-      fireEvent.change(restored, { target: { value: 'America/Fortaleza' } });
+      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '-46.63' } });
       await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      const lastChartCall = api.callsTo('/api/chart').at(-1);
-      expect(lastChartCall?.body).toMatchObject({
-        birth: { tz: 'America/Fortaleza', latitude: -23.5614, longitude: -46.6 },
+      await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(2));
+      const secondBirth = (api.callsTo('/api/chart')[1]?.body as ChartRequest).birth;
+      expect(secondBirth).toMatchObject({
+        tz: 'Europe/Lisbon',
+        latitude: -23.55,
+        longitude: -46.63,
+      });
+      expect(secondBirth).not.toHaveProperty('utc_offset_seconds');
+    });
+
+    it('keeps sending a hydrated offset-mode share payload verbatim (utc_offset_seconds)', async () => {
+      const sharedValues: BirthFormValues = {
+        datetimeLocal: '1900-01-01T12:00:00',
+        tzMode: 'offset',
+        tz: '',
+        offsetSeconds: '-11028',
+        latitude: '-23.5505',
+        longitude: '-46.6333',
+        houseSystem: 'koch',
+      };
+      window.location.hash = shareHash(sharedValues);
+      await renderApp();
+      expectNoTimezoneControls();
+
+      const calls = api.callsTo('/api/chart');
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.body).toEqual({
+        birth: {
+          datetime_local: '1900-01-01T12:00:00',
+          utc_offset_seconds: -11028,
+          latitude: -23.5505,
+          longitude: -46.6333,
+          altitude_m: 0,
+        },
+        house_system: 'koch',
       });
     });
 
-    it('keeps the editable tz input on manual coordinate entry (no pick state)', async () => {
+    it('keeps sending a hydrated offset verbatim after coordinate edits and a geocode pick', async () => {
+      installGeocode({ time_zone: 'America/Sao_Paulo' });
+      const sharedValues: BirthFormValues = {
+        datetimeLocal: '1900-01-01T12:00:00',
+        tzMode: 'offset',
+        tz: '',
+        offsetSeconds: '-11028',
+        latitude: '-23.5505',
+        longitude: '-46.6333',
+        houseSystem: 'koch',
+      };
+      window.location.hash = shareHash(sharedValues);
       const user = userEvent.setup();
       await renderApp();
-
-      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '10' } });
-      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '20' } });
-
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      const tzInput = screen.getByLabelText('IANA time zone');
-      expect(tzInput).toHaveValue('America/New_York');
-      fireEvent.change(tzInput, { target: { value: 'UTC' } });
-      expect(tzInput).toHaveValue('UTC');
-      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      expect(api.callsTo('/api/chart').at(-1)?.body).toMatchObject({
-        birth: { tz: 'UTC', latitude: 10, longitude: 20 },
+      expectNoTimezoneControls();
+      expect((api.callsTo('/api/chart')[0]?.body as ChartRequest).birth).toEqual({
+        datetime_local: '1900-01-01T12:00:00',
+        utc_offset_seconds: -11028,
+        latitude: -23.5505,
+        longitude: -46.6333,
+        altitude_m: 0,
       });
-    });
 
-    it('keeps the offset input shown in offset mode and shows no derived badge', async () => {
-      installGeocode({ time_zone: 'America/Sao_Paulo' });
-      const user = userEvent.setup();
-      await renderApp();
+      // Manual coordinate edit preserves the hidden hydrated offset.
+      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.1' } });
+      fireEvent.change(screen.getByLabelText('Longitude (°)'), { target: { value: '-46.2' } });
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(2));
+      expect((api.callsTo('/api/chart')[1]?.body as ChartRequest).birth).toMatchObject({
+        utc_offset_seconds: -11028,
+        latitude: -23.1,
+        longitude: -46.2,
+      });
+      expect((api.callsTo('/api/chart')[1]?.body as ChartRequest).birth).not.toHaveProperty('tz');
 
-      await user.click(screen.getByLabelText('Fixed UTC offset'));
-      expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-14400');
-
+      // Geocode pick (which carries a time_zone) also leaves the offset untouched.
       await searchAndPick(user);
-
-      expect(screen.getByLabelText('Fixed UTC offset')).toBeChecked();
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('UTC offset (seconds)')).toHaveValue('-14400');
-      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
-      // Switching back to IANA later still shows the untouched previous zone
-      await user.click(screen.getByLabelText('IANA zone (DST-aware)'));
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('America/New_York');
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
+      expectNoTimezoneControls();
+      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
+      await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(3));
+      expect((api.callsTo('/api/chart')[2]?.body as ChartRequest).birth).toMatchObject({
+        utc_offset_seconds: -11028,
+        latitude: -23.5614,
+        longitude: -46.6559,
+      });
+      expect((api.callsTo('/api/chart')[2]?.body as ChartRequest).birth).not.toHaveProperty('tz');
     });
 
-    it('hides an IANA-mode badge while offset mode is active and restores it on return', async () => {
-      installGeocode({ time_zone: 'America/Sao_Paulo' });
-      const user = userEvent.setup();
-      await renderApp();
-
-      await searchAndPick(user);
-      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
-
-      await user.click(screen.getByLabelText('Fixed UTC offset'));
-      expect(screen.getByLabelText('UTC offset (seconds)')).toBeInTheDocument();
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-
-      await user.click(screen.getByLabelText('IANA zone (DST-aware)'));
-      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
-    });
-
-    it('shows the editable input after share hydration, and a pick replaces it with a badge', async () => {
+    it('geocode pick after share hydration keeps the hydrated tz (no prefill/mode switching)', async () => {
       installGeocode({ time_zone: 'America/Sao_Paulo' });
       const sharedValues: BirthFormValues = {
         datetimeLocal: '2026-03-15T14:30:45',
@@ -1193,78 +1417,22 @@ describe('App (single screen, SPEC §7, live data path)', () => {
         longitude: '-9.1393',
         houseSystem: 'campanus',
       };
-      window.location.hash = `#c=${encodeShareToken(sharedValues) as string}`;
+      window.location.hash = shareHash(sharedValues);
       const user = userEvent.setup();
       await renderApp();
 
-      // Share hydration fills raw coords → no pick state → input shown.
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('Europe/Lisbon');
-      expect(screen.getByLabelText('Latitude (°)')).toHaveValue('38.7223');
-      const chartCallsBefore = api.callsTo('/api/chart').length;
-
       await searchAndPick(user);
 
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
-      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
+      expectNoTimezoneControls();
       expect(screen.getByLabelText('Latitude (°)')).toHaveValue('-23.5614');
-      // Hash stays put; no auto-compute on pick
-      expect(window.location.hash).toBe(`#c=${encodeShareToken(sharedValues) as string}`);
-      expect(api.callsTo('/api/chart')).toHaveLength(chartCallsBefore);
-
-      // The picked zone reaches the next chart request from hidden form state.
       await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      const lastChartCall = api.callsTo('/api/chart').at(-1);
-      expect(lastChartCall?.body).toMatchObject({
-        birth: {
-          datetime_local: '2026-03-15T14:30:45',
-          tz: 'America/Sao_Paulo',
-          latitude: -23.5614,
-          longitude: -46.6559,
-        },
-        house_system: 'campanus',
+      await waitFor(() => expect(api.callsTo('/api/chart')).toHaveLength(2));
+      const lastBirth = (api.callsTo('/api/chart').at(-1)?.body as ChartRequest).birth;
+      expect(lastBirth).toMatchObject({
+        tz: 'Europe/Lisbon',
+        latitude: -23.5614,
+        longitude: -46.6559,
       });
-    });
-
-    it('clears a submitted tz error when a pick badges (no hidden error blocks submit), but leaves it on null', async () => {
-      installGeocode({ time_zone: 'America/Sao_Paulo' });
-      const user = userEvent.setup();
-      await renderApp();
-
-      fireEvent.change(screen.getByLabelText('IANA time zone'), { target: { value: '' } });
-      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      expect(
-        await screen.findByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
-      ).toBeInTheDocument();
-
-      await searchAndPick(user);
-      expect(screen.getByTestId('derived-timezone-badge')).toHaveTextContent('America/Sao_Paulo');
-      expect(screen.queryByLabelText('IANA time zone')).not.toBeInTheDocument();
-      expect(
-        screen.queryByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
-      ).not.toBeInTheDocument();
-
-      // Submit succeeds with the hidden derived value — no invisible error state.
-      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      expect(api.callsTo('/api/chart').at(-1)?.body).toMatchObject({
-        birth: { tz: 'America/Sao_Paulo' },
-      });
-
-      // Revert to the input, produce a tz error again, then pick with null:
-      // the field stays visible and the error is not cleared.
-      fireEvent.change(screen.getByLabelText('Latitude (°)'), { target: { value: '-23.55' } });
-      fireEvent.change(screen.getByLabelText('IANA time zone'), { target: { value: '' } });
-      await user.click(screen.getByRole('button', { name: 'Compute chart' }));
-      expect(
-        await screen.findByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
-      ).toBeInTheDocument();
-
-      installGeocode({ time_zone: null });
-      await searchAndPick(user);
-      expect(screen.queryByTestId('derived-timezone-badge')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('IANA time zone')).toHaveValue('');
-      expect(
-        screen.getByText('Enter an IANA time zone name (e.g. America/Sao_Paulo).'),
-      ).toBeInTheDocument();
     });
   });
 });

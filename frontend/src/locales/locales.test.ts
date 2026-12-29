@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import i18n from '../i18n';
 import en from './en.json';
@@ -101,6 +103,7 @@ describe('locale files (en source, pt-BR parity)', () => {
       'unknown',
       'year_out_of_range',
       'invalid_timezone',
+      'timezone_unresolved',
       'upstream_unavailable',
       'internal_error',
     ]);
@@ -168,19 +171,62 @@ describe('locale files (en source, pt-BR parity)', () => {
     );
   });
 
-  it('provide the derived-timezone badge keys in both languages (SPEC §7.11, 1.23)', () => {
-    const badgeKeys = ['input.derivedTimezone', 'input.derivedTimezoneHint'];
-    for (const key of badgeKeys) {
+  it('provide the timezone_unresolved error message in both languages (SPEC §7.11 v3, contract 0.5.0)', () => {
+    for (const key of ['errors.timezone_unresolved', 'errors.invalid_timezone']) {
       expect(enFlat[key], `en:${key}`).toBeTruthy();
       expect(ptFlat[key], `pt-BR:${key}`).toBeTruthy();
     }
-    expect(placeholders(enFlat['input.derivedTimezone'] ?? '')).toEqual(['zone']);
-    expect(placeholders(ptFlat['input.derivedTimezone'] ?? '')).toEqual(['zone']);
-    expect(i18n.getFixedT('en')('input.derivedTimezone', { zone: 'America/Sao_Paulo' })).toBe(
-      'Time zone derived from location: America/Sao_Paulo',
+    expect(enFlat['errors.timezone_unresolved']).toMatch(/no time zone/i);
+    expect(ptFlat['errors.timezone_unresolved']).toMatch(/fuso horário/i);
+    // Real translation, not a copy of the English source.
+    expect(ptFlat['errors.timezone_unresolved']).not.toBe(enFlat['errors.timezone_unresolved']);
+    expect(i18n.getFixedT('pt-BR')('errors.timezone_unresolved')).toContain(
+      'Estas coordenadas não têm fuso horário',
     );
-    expect(i18n.getFixedT('pt-BR')('input.derivedTimezone', { zone: 'America/Sao_Paulo' })).toBe(
-      'Fuso horário derivado da localização: America/Sao_Paulo',
-    );
+  });
+
+  it('no longer ships timezone input/badge copy in either language (SPEC §7.11 v3)', () => {
+    const removed = [
+      'input.tzModeLabel',
+      'input.tzModeIana',
+      'input.tzModeOffset',
+      'input.tzLabel',
+      'input.tzPlaceholder',
+      'input.tzHint',
+      'input.derivedTimezone',
+      'input.derivedTimezoneHint',
+      'input.offsetLabel',
+      'input.offsetHint',
+      'input.errors.tzRequired',
+      'input.errors.tzInvalid',
+      'input.errors.offsetRequired',
+      'input.errors.offsetInvalid',
+      'input.errors.offsetRange',
+    ];
+    for (const key of removed) {
+      expect(enFlat[key], `en:${key}`).toBeUndefined();
+      expect(ptFlat[key], `pt-BR:${key}`).toBeUndefined();
+    }
+
+    // Usage-orphan guard: parity alone does not catch a removed key still
+    // referenced by t()/i18n.t() in src (which would render the raw key).
+    const srcRoot = join(import.meta.dirname, '..');
+    const files: string[] = [];
+    const walk = (directory: string): void => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name);
+        if (entry.isDirectory()) walk(path);
+        else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+          files.push(path);
+        }
+      }
+    };
+    walk(srcRoot);
+    for (const path of files) {
+      const source = readFileSync(path, 'utf8');
+      for (const key of removed) {
+        expect(source, `removed key ${key} referenced in ${path}`).not.toContain(key);
+      }
+    }
   });
 });

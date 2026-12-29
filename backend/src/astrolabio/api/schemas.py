@@ -1,4 +1,4 @@
-"""Pydantic wire models mirroring ``backend/openapi.yaml`` v0.4.x exactly.
+"""Pydantic wire models mirroring ``backend/openapi.yaml`` v0.5.x exactly.
 
 These models ARE the HTTP wire types (fields, nullability, numeric bounds and
 required-vs-optional presence follow the contract). Core calculation models
@@ -43,6 +43,7 @@ GeoLongitude = Annotated[float, Field(ge=-180.0, le=180.0)]
 class ApiErrorCode(StrEnum):
     YEAR_OUT_OF_RANGE = "year_out_of_range"
     INVALID_TIMEZONE = "invalid_timezone"
+    TIMEZONE_UNRESOLVED = "timezone_unresolved"
     UPSTREAM_UNAVAILABLE = "upstream_unavailable"
     INTERNAL_ERROR = "internal_error"
 
@@ -93,8 +94,8 @@ class BirthInput(_StrictModel):
 
     @model_validator(mode="after")
     def _check_tz_xor_offset(self) -> BirthInput:
-        if (self.tz is None) == (self.utc_offset_seconds is None):
-            raise ValueError("exactly one of tz or utc_offset_seconds must be provided")
+        if self.tz is not None and self.utc_offset_seconds is not None:
+            raise ValueError("at most one of tz or utc_offset_seconds may be provided")
         return self
 
 

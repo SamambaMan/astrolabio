@@ -56,8 +56,9 @@ interface IngressState {
  * proxy 5xx/HTML, missing route, non-JSON body) surfaces the friendly
  * "backend unavailable" panel with a retry action for reference data, charts
  * and the ingress table — never a crash or an empty wheel. Coded API errors
- * (year_out_of_range, invalid_timezone, internal_error, 422 validation) map to
- * localized messages by `code`; the server's English `detail` is never shown.
+ * (year_out_of_range, invalid_timezone, timezone_unresolved, internal_error,
+ * 422 validation) map to localized messages by `code`; the server's English
+ * `detail` is never shown.
  */
 export default function App() {
   const { t, i18n } = useTranslation();
@@ -79,12 +80,6 @@ export default function App() {
     return decodeShareHash(window.location.hash) ?? DEFAULT_BIRTH_FORM_VALUES;
   });
   const [errors, setErrors] = useState<BirthFormErrors>({});
-  // IANA zone derived from a geocode pick (SPEC §7.11, amended 2026-12-29).
-  // Non-null → the panel shows a read-only badge in place of the tz input (no
-  // override affordance). Cleared by a pick without a zone, by any manual
-  // latitude/longitude edit, and by picks made in offset mode. Share hydration
-  // and manual entry start with null → the input is shown.
-  const [derivedTz, setDerivedTz] = useState<string | null>(null);
   const [computing, setComputing] = useState(false);
   const [chart, setChart] = useState<ChartResponse | null>(null);
   const [chartFailure, setChartFailure] = useState<UiFailure | null>(null);
@@ -269,69 +264,37 @@ export default function App() {
   const handleFieldChange = useCallback(
     <K extends BirthFormField>(field: K, value: BirthFormValues[K]): void => {
       setValues((previous) => ({ ...previous, [field]: value }));
-      // Editing coordinates by hand breaks the "zone derived from this pick"
-      // invariant → the badge reverts to the editable input (SPEC §7.11).
-      if (field === 'latitude' || field === 'longitude') {
-        setDerivedTz(null);
-      }
       setErrors((previous) => {
+        if (previous[field] === undefined) return previous;
         const next = { ...previous };
-        let changed = false;
-        if (previous[field] !== undefined) {
-          delete next[field];
-          changed = true;
-        }
-        if (field === 'tzMode') {
-          if (previous.tz !== undefined) {
-            delete next.tz;
-            changed = true;
-          }
-          if (previous.offsetSeconds !== undefined) {
-            delete next.offsetSeconds;
-            changed = true;
-          }
-        }
-        return changed ? next : previous;
+        delete next[field];
+        return next;
       });
     },
     [],
   );
 
-  const handleGeocodePick = useCallback(
-    (latitude: number, longitude: number, timeZone: string | null): void => {
-      // Picking a result fills coords. In IANA mode a non-empty derived zone
-      // (SPEC §7.11, amended 2026-12-29) is stored in form state AND sets
-      // derivedTz so the panel hides the tz input behind a read-only badge.
-      // Null/absent/empty clears derivedTz → the editable input shows again.
-      // Offset mode has no derived-zone badge: the user chose a manual offset,
-      // so the offset input stays visible and only the coordinates are filled
-      // (no silent mode switch, previous tz/derived state is cleared).
-      const zone = typeof timeZone === 'string' && timeZone.trim() !== '' ? timeZone.trim() : null;
-      const useDerivedZone = zone !== null && values.tzMode === 'iana';
-      setValues((previous) => ({
-        ...previous,
-        latitude: String(latitude),
-        longitude: String(longitude),
-        ...(useDerivedZone ? { tz: zone } : {}),
-      }));
-      setDerivedTz(useDerivedZone ? zone : null);
-      setErrors((previous) => {
-        if (
-          previous.latitude === undefined &&
-          previous.longitude === undefined &&
-          (!useDerivedZone || previous.tz === undefined)
-        ) {
-          return previous;
-        }
-        const next = { ...previous };
-        delete next.latitude;
-        delete next.longitude;
-        if (useDerivedZone) delete next.tz;
-        return next;
-      });
-    },
-    [values.tzMode],
-  );
+  const handleGeocodePick = useCallback((latitude: number, longitude: number): void => {
+    // Picking a result fills ONLY the coordinates. The geocode time_zone is
+    // deliberately ignored (SPEC §7.11 v3): the zone is derived server-side at
+    // chart time. Any hidden hydrated tz from a share link is left untouched —
+    // it remains the user's explicit choice from the link and is still sent
+    // verbatim even after a later coordinate edit.
+    setValues((previous) => ({
+      ...previous,
+      latitude: String(latitude),
+      longitude: String(longitude),
+    }));
+    setErrors((previous) => {
+      if (previous.latitude === undefined && previous.longitude === undefined) {
+        return previous;
+      }
+      const next = { ...previous };
+      delete next.latitude;
+      delete next.longitude;
+      return next;
+    });
+  }, []);
 
   const handleSubmit = useCallback((): void => {
     if (!capabilities) return;
@@ -461,7 +424,7 @@ export default function App() {
           <BirthInputPanel
             values={values}
             errors={errors}
-            derivedTz={derivedTz}
+            chart={chart}
             capabilities={capabilities}
             capabilitiesFailed={capabilitiesFailed}
             computing={computing}

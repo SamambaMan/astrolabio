@@ -109,6 +109,20 @@ describe('typed mock fixtures (milestone 1)', () => {
     expect(nonexistent.utc_offset_seconds).toBe(-18000);
   });
 
+  it('derives the zone from coordinates when the request carries neither tz nor offset (contract 0.5.0)', () => {
+    const derived = mockChart({
+      birth: {
+        datetime_local: '2026-11-01T01:30:00',
+        latitude: 40.7128,
+        longitude: -74.006,
+        altitude_m: 0,
+      },
+    }).birth;
+    expect(derived.tz).toBe('America/New_York');
+    expect(derived.ambiguous).toBe(true);
+    expect(derived.utc_offset_seconds).toBe(-14400);
+  });
+
   it('serves 13 chronologically ascending ingresses with durations for 2026', () => {
     const ingress = mockIngress(2026);
     expect(ingress.year).toBe(2026);

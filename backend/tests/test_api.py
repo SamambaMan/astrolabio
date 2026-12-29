@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -93,6 +94,57 @@ def _openapi_geocode_result_schema() -> dict[str, Any]:
         "required": required,
         "additional_properties": additional_properties,
         "time_zone_type": time_zone_type,
+    }
+
+
+def _openapi_schema_block(name: str) -> list[str]:
+    """Return the indentation-structured lines of one schema in openapi.yaml."""
+    lines = (BACKEND_ROOT / "openapi.yaml").read_text(encoding="utf-8").splitlines()
+    marker = f"    {name}:"
+    try:
+        start = lines.index(marker)
+    except ValueError as exc:  # pragma: no cover - contract block must exist
+        raise AssertionError(f"{name} schema missing from openapi.yaml") from exc
+    block: list[str] = []
+    for line in lines[start + 1 :]:
+        if line and not line.startswith("      "):
+            break
+        block.append(line)
+    return block
+
+
+def _openapi_object_schema(name: str) -> dict[str, Any]:
+    """Hand-rolled extraction of properties/required/additionalProperties."""
+    block = _openapi_schema_block(name)
+    properties: set[str] = set()
+    required: set[str] = set()
+    additional_properties: bool | None = None
+    required_buffer: str | None = None
+    for line in block:
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip(" "))
+        if required_buffer is not None:
+            required_buffer += " " + stripped
+            if "]" in stripped:
+                raw = required_buffer.split("[", 1)[1].split("]", 1)[0]
+                required = {item.strip() for item in raw.split(",") if item.strip()}
+                required_buffer = None
+            continue
+        if indent == 6 and stripped.startswith("required:"):
+            raw = stripped.split(":", 1)[1].strip()
+            if not raw or ("[" in raw and "]" not in raw):
+                required_buffer = raw
+            else:
+                inner = raw.strip("[]")
+                required = {item.strip() for item in inner.split(",") if item.strip()}
+        elif indent == 6 and stripped == "additionalProperties: false":
+            additional_properties = False
+        elif indent == 8 and stripped.endswith(":") and stripped != "properties:":
+            properties.add(stripped[:-1].strip())
+    return {
+        "properties": properties,
+        "required": required,
+        "additional_properties": additional_properties,
     }
 
 
@@ -461,13 +513,6 @@ def test_chart_validation_errors(client: Any) -> None:
         _chart_payload(longitude=181),
         _chart_payload(house_system="whole_sign"),
         _chart_payload(tz="UTC", utc_offset_seconds=0),
-        {
-            "birth": {
-                "datetime_local": "2026-01-01T00:00:00",
-                "latitude": 0,
-                "longitude": 0,
-            }
-        },
         _chart_payload(utc_offset_seconds=50401, tz=None),
     ]
     for payload in cases:
@@ -495,6 +540,239 @@ def test_chart_semantic_errors(client: Any) -> None:
         _assert_error(body, "year_out_of_range")
         assert body["supported_year_min"] == 1550
         assert body["supported_year_max"] == 2649
+
+
+def test_chart_derives_timezone_from_coordinates(client: Any) -> None:
+    response = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            tz=None,
+            datetime_local="2026-06-15T12:00:00",
+            latitude=38.7223,
+            longitude=-9.1393,
+        ),
+    )
+    assert response.status_code == 200
+    birth = response.json()["birth"]
+    assert birth["tz"] == "Europe/Lisbon"
+    assert birth["utc_offset_seconds"] == 3600
+    assert birth["utc_datetime"] == "2026-06-15T11:00:00Z"
+    assert birth["ambiguous"] is False
+    assert birth["nonexistent"] is False
+
+
+def test_chart_explicit_timezone_honored_verbatim(client: Any) -> None:
+    response = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            tz="UTC",
+            datetime_local="2026-06-15T12:00:00",
+            latitude=38.7223,
+            longitude=-9.1393,
+        ),
+    )
+    assert response.status_code == 200
+    birth = response.json()["birth"]
+    assert birth["tz"] == "UTC"
+    assert birth["utc_offset_seconds"] == 0
+    assert birth["utc_datetime"] == "2026-06-15T12:00:00Z"
+
+
+def test_chart_derived_timezone_preserves_dst_ambiguity(client: Any) -> None:
+    earlier = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            tz=None,
+            datetime_local="2026-11-01T01:30:00",
+            latitude=40.7128,
+            longitude=-74.006,
+        ),
+    )
+    assert earlier.status_code == 200
+    birth = earlier.json()["birth"]
+    assert birth["tz"] == "America/New_York"
+    assert birth["ambiguous"] is True
+    assert birth["nonexistent"] is False
+    assert birth["utc_offset_seconds"] == -14400
+    assert birth["utc_datetime"] == "2026-11-01T05:30:00Z"
+
+    later = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            tz=None,
+            offset_preference="later",
+            datetime_local="2026-11-01T01:30:00",
+            latitude=40.7128,
+            longitude=-74.006,
+        ),
+    )
+    assert later.status_code == 200
+    later_birth = later.json()["birth"]
+    assert later_birth["tz"] == "America/New_York"
+    assert later_birth["ambiguous"] is True
+    assert later_birth["utc_offset_seconds"] == -18000
+    assert later_birth["utc_datetime"] == "2026-11-01T06:30:00Z"
+
+
+def test_chart_timezone_unresolved_for_ocean_coordinates(client: Any) -> None:
+    response = client.post(
+        "/api/chart",
+        json=_chart_payload(tz=None, latitude=0.0, longitude=-140.0),
+    )
+    assert response.status_code == 400
+    _assert_error(response.json(), "timezone_unresolved")
+
+
+def test_chart_timezone_unresolved_on_resolver_exception(
+    client: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app_module = sys.modules["astrolabio.api.app"]
+
+    def _boom(latitude: float, longitude: float) -> str | None:
+        raise RuntimeError("resolver exploded")
+
+    monkeypatch.setattr(app_module, "coords_to_tz", _boom)
+    response = client.post("/api/chart", json=_chart_payload(tz=None))
+    assert response.status_code == 400
+    _assert_error(response.json(), "timezone_unresolved")
+
+
+def test_chart_explicit_offset_honored_verbatim_with_land_coords(client: Any) -> None:
+    response = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            tz=None,
+            utc_offset_seconds=-11188,
+            datetime_local="2026-06-15T12:00:00",
+            latitude=38.7223,
+            longitude=-9.1393,
+        ),
+    )
+    assert response.status_code == 200
+    birth = response.json()["birth"]
+    # Explicit offset wins; coordinates (Lisbon) are NOT used for derivation.
+    assert birth["tz"] is None
+    assert birth["utc_offset_seconds"] == -11188
+
+
+def test_chart_both_tz_and_offset_present_is_still_422(client: Any) -> None:
+    response = client.post(
+        "/api/chart",
+        json=_chart_payload(
+            tz="UTC",
+            utc_offset_seconds=0,
+            latitude=38.7223,
+            longitude=-9.1393,
+        ),
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert isinstance(body["detail"], list) and body["detail"]
+    assert "meta" not in body
+    assert set(body) == {"detail"}
+
+
+def test_core_does_not_pull_in_tzfpy_or_api() -> None:
+    # SPEC §6 / §7.11: tzfpy stays an adapter-only dependency. Importing the
+    # pure core in a fresh interpreter must not load tzfpy or astrolabio.api.
+    script = (
+        "import sys\n"
+        "import astrolabio.aspects, astrolabio.birth, astrolabio.boundaries\n"
+        "import astrolabio.chart, astrolabio.chiron, astrolabio.dignities\n"
+        "import astrolabio.ephemeris, astrolabio.houses, astrolabio.ingresses\n"
+        "import astrolabio.model, astrolabio.birth\n"
+        "assert 'tzfpy' not in sys.modules, 'core import pulled in tzfpy'\n"
+        "leaked = [m for m in sys.modules if m.startswith('astrolabio.api')]\n"
+        "assert not leaked, f'core import pulled in api modules: {leaked}'\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=BACKEND_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    # Static boundary: only the api adapter package may reference tzfpy.
+    src_root = BACKEND_ROOT / "src" / "astrolabio"
+    offenders = [
+        str(path.relative_to(src_root))
+        for path in src_root.rglob("*.py")
+        if "tzfpy" in path.read_text(encoding="utf-8")
+        and path.relative_to(src_root).parts[0] != "api"
+    ]
+    assert offenders == []
+
+
+def test_api_error_code_enum_matches_openapi_contract() -> None:
+    from astrolabio.api.schemas import ApiErrorCode
+
+    block = _openapi_schema_block("ApiErrorCode")
+    contract_values: set[str] = set()
+    for line in block:
+        stripped = line.strip()
+        if stripped.startswith("enum:"):
+            raw = stripped.split(":", 1)[1].strip()
+            assert raw.startswith("[") and raw.endswith("]")
+            contract_values = {
+                item.strip() for item in raw[1:-1].split(",") if item.strip()
+            }
+    assert contract_values, "ApiErrorCode enum missing from openapi.yaml"
+    assert contract_values == {code.value for code in ApiErrorCode}
+    assert "timezone_unresolved" in contract_values
+
+
+def test_chart_conforms_to_openapi_v050_schema(client: Any) -> None:
+    birth_schema = _openapi_object_schema("BirthInput")
+    assert birth_schema["additional_properties"] is False
+    assert birth_schema["required"] == {"datetime_local", "latitude", "longitude"}
+    assert birth_schema["properties"] == birth_schema["required"] | {
+        "tz",
+        "utc_offset_seconds",
+        "altitude_m",
+        "offset_preference",
+    }
+    resolved_schema = _openapi_object_schema("ResolvedBirth")
+    assert resolved_schema["additional_properties"] is False
+    assert resolved_schema["required"] == BIRTH_KEYS
+    assert resolved_schema["properties"] == BIRTH_KEYS
+    chart_schema = _openapi_object_schema("ChartResponse")
+    assert chart_schema["additional_properties"] is False
+    assert chart_schema["required"] == {
+        "birth",
+        "house_system",
+        "bodies",
+        "chiron_unavailable_reason",
+        "angles",
+        "houses",
+        "aspects",
+        "dignities",
+        "constellation_sectors",
+        "meta",
+    }
+    assert chart_schema["properties"] == chart_schema["required"]
+
+    # Derivative path (neither tz nor utc_offset_seconds in request body) must
+    # still emit a full response conforming to the 0.5.0 declared shape.
+    response = client.post(
+        "/api/chart",
+        json={
+            "birth": {
+                "datetime_local": "2026-06-15T12:00:00",
+                "latitude": 38.7223,
+                "longitude": -9.1393,
+            }
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body) == chart_schema["properties"]
+    assert chart_schema["required"] <= set(body)
+    assert set(body["birth"]) == resolved_schema["properties"]
+    assert resolved_schema["required"] <= set(body["birth"])
+    assert body["birth"]["tz"] == "Europe/Lisbon"
+    assert isinstance(body["bodies"], list)
+    assert isinstance(body["houses"], list)
 
 
 def test_chart_2649_instant_and_sectors(client: Any) -> None:

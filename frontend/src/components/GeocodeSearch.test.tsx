@@ -59,13 +59,12 @@ describe('GeocodeSearch (live typed client, GET /api/geocode)', () => {
     );
 
     fireEvent.click(option);
-    // Payload had no time_zone key → absent ≡ null
-    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559, null);
+    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559);
     expect(screen.getByText(/Coordinates filled from: Av\. Paulista/)).toBeInTheDocument();
     expect(screen.queryByRole('list', { name: 'Geocoder results' })).not.toBeInTheDocument();
   });
 
-  it('forwards the derived time_zone (string or null) from the picked result (SPEC §7.11)', async () => {
+  it('ignores time_zone in the picked result and forwards only coordinates (SPEC §7.11 v3)', async () => {
     fetchMock.mockResolvedValueOnce(
       stubResponse({
         results: [
@@ -90,7 +89,12 @@ describe('GeocodeSearch (live typed client, GET /api/geocode)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const option = await screen.findByRole('button', { name: /Av\. Paulista/ });
     fireEvent.click(option);
-    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559, 'America/Sao_Paulo');
+    expect(onPick).toHaveBeenCalledWith(-23.5614, -46.6559);
+    expect(onPick).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+    );
 
     fetchMock.mockResolvedValueOnce(
       stubResponse({
@@ -113,7 +117,7 @@ describe('GeocodeSearch (live typed client, GET /api/geocode)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const ocean = await screen.findByRole('button', { name: /Pacific Ocean/ });
     fireEvent.click(ocean);
-    expect(onPick).toHaveBeenLastCalledWith(0, -140, null);
+    expect(onPick).toHaveBeenLastCalledWith(0, -140);
   });
 
   it('treats an empty results array as a no-match state (manual entry still possible)', async () => {

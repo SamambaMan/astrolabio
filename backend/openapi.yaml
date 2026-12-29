@@ -14,9 +14,17 @@
 #   coverage (2649-12-31 23:59 UTC) even though the DE440 kernel runs to
 #   2650-01-25. Capricornus-2649 is NOT null: its duration/span ends at
 #   Aquarius-2649 (Feb 2649), in range.
-# - BirthInput carries exactly one of tz (IANA zone) or utc_offset_seconds
-#   (fixed offset). Both null/absent or both non-null is a 422. Offsets are in
-#   seconds so historical sub-minute LMT offsets survive round-trip.
+# - BirthInput tz/offset (SPEC §7.11 v3 / Q12; contract 0.5.0): tz (IANA
+#   zone) and utc_offset_seconds (fixed offset) are both optional and still
+#   mutually exclusive — at most one may be present; both non-null is a 422
+#   (runtime model validation, unchanged). Neither present -> the backend
+#   derives the IANA zone from latitude/longitude offline (tzfpy resolver)
+#   at chart time and proceeds exactly as if that zone had been sent (DST
+#   resolution, ambiguity flags, ResolvedBirth echo unchanged); a resolver
+#   miss or exception -> 400 timezone_unresolved. An explicit tz or
+#   utc_offset_seconds is honored verbatim (share links rely on this).
+#   Offsets are in seconds so historical sub-minute LMT offsets survive
+#   round-trip.
 # - DST (SPEC §3.6 / Q7): an ambiguous (fall-back fold) or nonexistent
 #   (spring-forward gap) wall-clock time resolves to the EARLIER UTC offset by
 #   default; ResolvedBirth flags it. The UI one-click override re-posts with
@@ -38,11 +46,12 @@
 #   never extrapolated.
 # - No authentication or rate limiting in v1 (SPEC §6.1-12); the exception is a
 #   backend-operational consideration for the paid-key geocode proxy only.
-# - Geocode time zone (SPEC §7.11 / Q12; contract 0.4.0, additive):
-#   GeocodeResult.time_zone is the IANA zone tzfpy derives offline from the
-#   result's coordinates at response time, or null when no zone covers the
-#   point (open ocean, resolver miss) — the client then leaves its timezone
-#   field untouched. POST /api/chart is unchanged.
+# - Geocode time zone (SPEC §7.11 / Q12; contract 0.4.0, additive, unchanged
+#   in 0.5.0): GeocodeResult.time_zone is the IANA zone tzfpy derives offline
+#   from the result's coordinates at response time, or null when no zone
+#   covers the point (open ocean, resolver miss). The frontend no longer
+#   reads it (there is no timezone field to prefill — contract 0.5.0 derives
+#   the zone from birth coordinates at chart time instead; see above).
 # - Error responses carry no meta. /healthz carries no meta either: it is an
 #   infrastructure probe that must stay dependency-free (SPEC §10.1).
 # - The SPA served at "/" by FastAPI in production (SPEC §10.4) is static file
@@ -52,7 +61,7 @@ openapi: 3.1.0
 
 info:
   title: Astrolabio API
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Astronomically accurate natal charts over the 13 real IAU ecliptic
     constellations (SPEC §1-§3). Positions come from Skyfield + JPL DE440,
@@ -159,8 +168,11 @@ paths:
           description: >-
             Semantic rejection: code year_out_of_range (resolved instant
             outside supported years 1550..2649 — i.e. after
-            2649-12-31 23:59 UTC — supported_year_min/max present) or
-            invalid_timezone (unknown IANA zone).
+            2649-12-31 23:59 UTC — supported_year_min/max present),
+            invalid_timezone (unknown explicit IANA zone), or
+            timezone_unresolved (neither tz nor utc_offset_seconds
+            present and no IANA zone covers the coordinates — e.g. open
+            ocean; a resolver miss or exception alike).
           content:
             application/json:
               schema:
@@ -169,7 +181,9 @@ paths:
           description: >-
             Schema validation failure (ValidationErrorResponse: malformed
             datetime_local, lat/lon out of bounds, unknown house_system,
-            tz/utc_offset_seconds exclusivity violated).
+            both tz and utc_offset_seconds present — at most one is
+            allowed; neither present is valid and derives the zone from
+            the coordinates).
           content:
             application/json:
               schema:
@@ -598,21 +612,31 @@ components:
 
     ApiErrorCode:
       type: string
-      enum: [year_out_of_range, invalid_timezone, upstream_unavailable, internal_error]
+      enum: [year_out_of_range, invalid_timezone, timezone_unresolved, upstream_unavailable, internal_error]
       description: Machine code the frontend maps to a localized message; `detail` is an English fallback, not display copy.
       example: year_out_of_range
 
     # ------------------------------------------------------------- birth input
 
-    # SEMANTIC RULE (schema cannot express it): exactly one of tz /
-    # utc_offset_seconds must be non-null. Both or neither -> 422.
+    # SEMANTIC RULE (schema cannot express it): at most one of tz /
+    # utc_offset_seconds may be non-null. Both present -> 422 (runtime
+    # model validation, unchanged). Neither present is valid: the backend
+    # derives the IANA zone from latitude/longitude at chart time using the
+    # offline tzfpy resolver, then proceeds exactly as if that zone had
+    # been sent (DST resolution, ambiguity flags, ResolvedBirth echo all
+    # unchanged). Resolver miss (no zone covers the coordinates, e.g. open
+    # ocean) or resolver exception -> 400 timezone_unresolved. An explicit
+    # tz or utc_offset_seconds is honored verbatim (share links carrying one
+    # hydrate into hidden state and are sent as-is).
     BirthInput:
       type: object
       additionalProperties: false
       required: [datetime_local, latitude, longitude]
       description: >-
-        Birth data as entered (SPEC §3.6). Wall-clock + zone, or wall-clock +
-        fixed offset for historical periods without zone rules.
+        Birth data as entered (SPEC §3.6). Wall-clock + zone, wall-clock +
+        fixed offset for historical periods without zone rules, or
+        wall-clock alone — then the zone is derived from latitude/longitude
+        at chart time (SPEC §7.11 v3 / Q12; see SEMANTIC RULE above).
       properties:
         datetime_local:
           type: string
@@ -628,7 +652,13 @@ components:
         tz:
           type: ["string", "null"]
           minLength: 1
-          description: IANA zone name for zoneinfo (e.g. America/Sao_Paulo). Null when utc_offset_seconds is used.
+          description: >-
+            IANA zone name for zoneinfo (e.g. America/Sao_Paulo). Optional:
+            at most one of tz / utc_offset_seconds may be present. Absent or
+            null (with utc_offset_seconds also absent) -> the backend
+            derives the zone from latitude/longitude at chart time. An
+            explicit value is honored verbatim (share links rely on this).
+            Null when utc_offset_seconds is used.
           example: America/Sao_Paulo
         utc_offset_seconds:
           type: ["integer", "null"]
@@ -637,7 +667,11 @@ components:
           description: >-
             Fixed UTC offset in seconds (historical zones without rules).
             Seconds, not minutes, so sub-minute LMT offsets are exact.
-            Null when tz is used.
+            Optional: at most one of tz / utc_offset_seconds may be present.
+            Absent or null (with tz also absent) -> the backend derives the
+            zone from latitude/longitude at chart time. An explicit value
+            is honored verbatim (share links rely on this). Null when tz is
+            used.
           example: -11028
         latitude:
           type: number
@@ -1225,10 +1259,11 @@ components:
           example: [locality, political]
         # IANA zone name derived server-side from this result's coordinates
         # via an offline tzfpy lookup at response time (SPEC §7.11 / Q12);
-        # null when no zone covers the point (open ocean, resolver miss) —
-        # the client then leaves its timezone field untouched. Additive and
-        # backward compatible (contract 0.4.0); POST /api/chart is unchanged
-        # (birth.tz stays required XOR utc_offset_seconds).
+        # null when no zone covers the point (open ocean, resolver miss).
+        # Additive in contract 0.4.0 and unchanged in 0.5.0 (still named
+        # `time_zone`); the frontend no longer reads it — POST /api/chart
+        # derives the zone from birth latitude/longitude itself when
+        # neither birth.tz nor birth.utc_offset_seconds is present.
         time_zone:
           type: ["string", "null"]
           example: America/Sao_Paulo

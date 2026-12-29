@@ -1,6 +1,6 @@
 """FastAPI adapter for Astrolabio (thin web layer over the pure core).
 
-Implements all six contract endpoints (``backend/openapi.yaml`` v0.4.x):
+Implements all six contract endpoints (``backend/openapi.yaml`` v0.5.x):
 ``/healthz``, ``/api/capabilities``, ``/api/constellations``, ``/api/chart``,
 ``/api/ingress`` and ``/api/geocode``. Calculation logic lives in the
 web-free core modules; this module only validates/parses requests, maps core
@@ -342,7 +342,7 @@ def create_app(
     )
     app = FastAPI(
         title="Astrolabio API",
-        version="0.4.0",
+        version="0.5.0",
         description=(
             "Astronomically accurate natal charts over the 13 real IAU "
             "ecliptic constellations (SPEC §1-§3)."
@@ -493,10 +493,26 @@ def create_app(
         payload: ChartRequest, request: Request
     ) -> ChartResponse | JSONResponse:
         birth_input: BirthInput = payload.birth
+        birth_tz = birth_input.tz
+        if birth_tz is None and birth_input.utc_offset_seconds is None:
+            # SPEC §7.11 v3 / Q12 (contract 0.5.0): neither zone nor offset
+            # supplied -> derive the IANA zone from birth coordinates at
+            # chart time. Derivation stays in this adapter layer; the pure
+            # core only ever sees an explicit tz string.
+            try:
+                birth_tz = coords_to_tz(birth_input.latitude, birth_input.longitude)
+            except Exception:
+                birth_tz = None
+            if birth_tz is None:
+                return _error_response(
+                    400,
+                    ApiErrorCode.TIMEZONE_UNRESOLVED,
+                    "No IANA time zone covers these coordinates",
+                )
         try:
             birth = resolve_birth(
                 datetime_local=birth_input.datetime_local,
-                tz=birth_input.tz,
+                tz=birth_tz,
                 utc_offset_seconds=birth_input.utc_offset_seconds,
                 latitude=birth_input.latitude,
                 longitude=birth_input.longitude,

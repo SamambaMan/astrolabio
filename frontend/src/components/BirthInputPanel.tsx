@@ -2,12 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type {
   CapabilitiesResponse,
+  ChartResponse,
   HouseSystem,
   OffsetPreference,
   ResolvedBirth,
 } from '../api/types';
 import { intlLocale } from '../i18n';
 import { formatYear } from '../lib/format';
+import { shareValuesFromChart } from '../lib/shareValues';
 import {
   SHARE_DEFAULT_LIMITS,
   SHARE_HASH_PREFIX,
@@ -27,35 +29,19 @@ import {
   labelClass,
 } from './styles';
 
-/** A few representative zone identifiers for the datalist; free text stays allowed. */
-const TZ_SUGGESTIONS = [
-  'UTC',
-  'America/Sao_Paulo',
-  'America/New_York',
-  'America/Los_Angeles',
-  'Europe/London',
-  'Europe/Lisbon',
-  'Europe/Paris',
-  'Asia/Tokyo',
-] as const;
-
 type ShareStatus = 'idle' | 'shared' | 'copied' | 'manual';
 
 interface BirthInputPanelProps {
   values: BirthFormValues;
   errors: BirthFormErrors;
-  /**
-   * Derived IANA zone from a geocode pick (SPEC §7.11, amended 2026-12-29).
-   * Non-null in IANA mode replaces the editable tz input with a read-only
-   * badge (no override affordance anywhere); null shows the input.
-   */
-  derivedTz: string | null;
+  /** Last successful chart response; its ResolvedBirth feeds the share token. */
+  chart: ChartResponse | null;
   capabilities: CapabilitiesResponse | null;
   capabilitiesFailed: boolean;
   computing: boolean;
   onChange: <K extends BirthFormField>(field: K, value: BirthFormValues[K]) => void;
   onSubmit: () => void;
-  onGeocodePick: (latitude: number, longitude: number, timeZone: string | null) => void;
+  onGeocodePick: (latitude: number, longitude: number) => void;
   /** Retries the capabilities/constellations load after a backend failure. */
   onRetryReference: () => void;
   dst: { birth: ResolvedBirth; preference: OffsetPreference } | null;
@@ -66,7 +52,7 @@ interface BirthInputPanelProps {
 export function BirthInputPanel({
   values,
   errors,
-  derivedTz,
+  chart,
   capabilities,
   capabilitiesFailed,
   computing,
@@ -98,9 +84,13 @@ export function BirthInputPanel({
     }),
     [capabilities],
   );
-  // Token of the CURRENT form state (all fields incl. house system + tz mode);
-  // null while the form is incomplete/invalid → share button disabled.
-  const shareToken = useMemo(() => encodeShareToken(values, shareLimits), [values, shareLimits]);
+  // Token built from the LAST SUCCESSFUL chart response (SPEC §7.10 amended):
+  // form state + the resolved zone/offset the chart actually computed with.
+  // Null while no chart exists (initial load, failed compute) → disabled.
+  const shareToken = useMemo(() => {
+    const shareValues = shareValuesFromChart(chart);
+    return shareValues === null ? null : encodeShareToken(shareValues, shareLimits);
+  }, [chart, shareLimits]);
 
   const scheduleShareReset = (): void => {
     if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
@@ -127,7 +117,8 @@ export function BirthInputPanel({
   };
 
   /**
-   * Share the chart link (SPEC §7.10): build URL from current form state, sync
+   * Share the chart link (SPEC §7.10 amended): build URL from the last
+   * successful chart response (incl. its resolved zone/offset), sync
    * location.hash via history.replaceState (manual address-bar copy works),
    * then navigator.share (mobile) → clipboard.writeText → revealed read-only
    * input fallback.
@@ -247,95 +238,10 @@ export function BirthInputPanel({
           {renderError('datetimeLocal')}
         </div>
 
-        {/* Time-zone input mode: IANA zone XOR fixed offset (contract §6.1-2) */}
-        <fieldset className="space-y-2">
-          <legend className={labelClass}>{t('input.tzModeLabel')}</legend>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            {(['iana', 'offset'] as const).map((mode) => (
-              <label key={mode} className="flex cursor-pointer items-center gap-2 text-night-100">
-                <input
-                  type="radio"
-                  name="tz-mode"
-                  value={mode}
-                  checked={values.tzMode === mode}
-                  onChange={() => onChange('tzMode', mode)}
-                  className="accent-gold-500"
-                />
-                {t(mode === 'iana' ? 'input.tzModeIana' : 'input.tzModeOffset')}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        {/* Address search first; lat/lon fields directly below it (SPEC §7.1, amended) */}
+        <GeocodeSearch onPick={onGeocodePick} />
 
-        {values.tzMode === 'iana' ? (
-          derivedTz !== null ? (
-            // Geocode-derived zone (SPEC §7.11, amended 2026-12-29): read-only
-            // badge in the tz slot — deliberately NO edit/override affordance.
-            <div className="space-y-1">
-              <p className={labelClass}>{t('input.tzLabel')}</p>
-              <p
-                data-testid="derived-timezone-badge"
-                role="note"
-                aria-label={t('input.derivedTimezone', { zone: derivedTz })}
-                className="w-full rounded-lg border border-night-700 bg-night-900/80 px-3 py-2 font-mono text-sm text-night-100"
-              >
-                {derivedTz}
-              </p>
-              <p className={hintClass}>{t('input.derivedTimezoneHint')}</p>
-            </div>
-          ) : (
-            <div className="space-y-1">
-              <label htmlFor={id('tz')} className={labelClass}>
-                {t('input.tzLabel')}
-              </label>
-              <input
-                id={id('tz')}
-                type="text"
-                list="tz-suggestions"
-                autoComplete="off"
-                spellCheck={false}
-                value={values.tz}
-                onChange={(event) => onChange('tz', event.target.value)}
-                placeholder={t('input.tzPlaceholder')}
-                aria-invalid={Boolean(errors.tz)}
-                aria-describedby={describedBy('tz', [hintId('tz')])}
-                className={fieldClass('tz')}
-              />
-              <datalist id="tz-suggestions">
-                {TZ_SUGGESTIONS.map((zone) => (
-                  <option key={zone} value={zone} />
-                ))}
-              </datalist>
-              <p id={hintId('tz')} className={hintClass}>
-                {t('input.tzHint')}
-              </p>
-              {renderError('tz')}
-            </div>
-          )
-        ) : (
-          <div className="space-y-1">
-            <label htmlFor={id('offsetSeconds')} className={labelClass}>
-              {t('input.offsetLabel')}
-            </label>
-            <input
-              id={id('offsetSeconds')}
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              value={values.offsetSeconds}
-              onChange={(event) => onChange('offsetSeconds', event.target.value)}
-              aria-invalid={Boolean(errors.offsetSeconds)}
-              aria-describedby={describedBy('offsetSeconds', [hintId('offsetSeconds')])}
-              className={`${fieldClass('offsetSeconds')} font-mono`}
-            />
-            <p id={hintId('offsetSeconds')} className={hintClass}>
-              {t('input.offsetHint')}
-            </p>
-            {renderError('offsetSeconds')}
-          </div>
-        )}
-
-        {/* Coordinates — manual entry always available */}
+        {/* Coordinates — manual entry always available, directly below address search */}
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <label htmlFor={id('latitude')} className={labelClass}>
@@ -373,8 +279,6 @@ export function BirthInputPanel({
           </div>
         </div>
         <p className={hintClass}>{t('input.coordsHint')}</p>
-
-        <GeocodeSearch onPick={onGeocodePick} />
 
         {/* House system — options always come from /api/capabilities */}
         <div className="space-y-1">
@@ -414,7 +318,8 @@ export function BirthInputPanel({
           {computing ? t('input.computing') : t('input.compute')}
         </button>
 
-        {/* Shareable chart link (SPEC §7.10): built from the current form state */}
+        {/* Shareable chart link (SPEC §7.10 amended): built from the last
+            successful chart response (form + resolved zone/offset) */}
         <div className="space-y-1.5">
           <button
             type="button"

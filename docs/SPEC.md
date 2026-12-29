@@ -155,6 +155,8 @@ House cusps are horizon/astronomy-based; the *zodiac does not enter into them*. 
 ```text
 BirthInput {
   datetime_local: "2026-03-15T14:30:00"   # wall clock as entered
+  # tz / utc_offset_seconds: at most one, both optional (0.5.0) —
+  # neither present -> zone derived from lat/lon at chart time (§7.11 v3)
   tz: "America/Sao_Paulo"                   # IANA zone (zoneinfo), DST-aware
   # OR fixed offset for historical zones without rules
   latitude: -23.5505                        # decimal degrees
@@ -295,7 +297,7 @@ GET  /api/constellations   # static: 13 ecliptic constellations + boundary metad
 The architect's draft review surfaced ambiguities; these are the coordinator's ratified resolutions (the contract `backend/openapi.yaml` is the machine source of truth for all of them):
 
 1. **Supported year range: 1550–2649 everywhere** (v1.3: corrected from 2650 — the kernel ends 2650-01-25, §5; chart resolved-instant must be ≤ 2649-12-31 23:59 UTC; ingress `year` param). Range-edge rule: at year 2649 the **only** null duration/span is **Sagittarius-2649** (last, December entry) — its next ingress, Capricornus ~Jan 20 2650, is beyond supported coverage even though the kernel runs to 2650-01-25; never extrapolated. (Capricornus-2649 is NOT null: Aquarius-2649, Feb 2649, is in range — contract v0.3.1.) Errors map to `year_out_of_range`.
-2. **Time zone input is XOR:** exactly one of `tz` (IANA name) or `utc_offset_seconds` (seconds, not minutes — preserves sub-minute historical LMT offsets; bounds ±12/14 h). Proleptic Gregorian for pre-1582 dates.
+2. **Time zone input is XOR (amended 2026-12-29, contract 0.5.0 / §7.11 v3):** *at most* one of `tz` (IANA name) or `utc_offset_seconds` (seconds, not minutes — preserves sub-minute historical LMT offsets; bounds ±12/14 h) may be present — both → 422; **neither → the zone is derived server-side from lat/lon** (tzfpy resolver at chart time), resolver miss → 400 `timezone_unresolved`. The form has no timezone input at all (§7.1); an explicit value is honored verbatim (share links rely on it). Proleptic Gregorian for pre-1582 dates.
 3. **DST states are split:** `ambiguous` (fold) and `nonexistent` (gap) are distinct flags — both default to the earlier offset; override via `offset_preference: earlier|later` (Q7, refined).
 4. **Vocabulary:** `ephemeris_mode = "de440_apparent"`; `speed` = signed °/day; aspect fields = `angle` (exact) + `separation` + `orb` (deviation) + `applying`; orbs are fixed (Q4) and disclosed in `meta.aspect_orbs` / capabilities — no per-request orb config; aspects require **at least one body participant** (angle-to-angle excluded).
 5. **Machine identifiers:** snake_case everywhere (`true_node`, `canes_venatici`); Serpens Caput/Cauda are one region `serpens` (one IAU constellation).
@@ -335,9 +337,11 @@ in place.
 
 **Elements (v1):**
 
-1. **Chart input panel** — date/time (with tz), lat/lon manual entry **or**
-   address search via Google geocoder (Q8); DST-ambiguity warning banner with
-   one-click override (Q7); house system selector.
+1. **Chart input panel** — date/time, address search via Google geocoder
+   (Q8) with **lat/lon fields directly below it** (order amended 2026-12-29,
+   owner request), house system selector. **No timezone input of any kind**
+   (§7.11 v3 — zone is derived server-side from coordinates at chart time);
+   DST-ambiguity warning banner with one-click override (Q7) unchanged.
 2. **Chart wheel** — the centerpiece:
    - Outer ring: **13 unequal constellation sectors** whose boundaries sit at the
      *real ecliptic longitudes of the boundary crossings for the chart's year* —
@@ -472,8 +476,13 @@ link just hydrates the form and triggers the existing first-load compute.
   non-empty tz / sane offset). **Any invalid, foreign-version, or
   malformed token → silently ignored** (app opens with defaults; never
   crash, never error-spam).
-- **Share button** (input panel): builds the token from the *current*
-  form state (incl. house system + tz/offset mode), syncs
+- **Share button (amended 2026-12-29 with §7.11 v3):** since the form no
+  longer holds a timezone, the token's tz tail comes from the **last
+  successful chart response's `ResolvedBirth.tz` / offset** (the zone the
+  chart actually computed with — derived or hydrated). Fresh form state
+  with no computed chart yet → button unavailable (there is no chart to
+  share); after the first compute it behaves exactly as before — builds
+  the token from form state + resolved zone, syncs
   `location.hash` (so copying the address bar manually also works), then
   copies to clipboard (`navigator.share` when available on mobile;
   graceful fallback when clipboard API unavailable). Confirmation feedback
@@ -489,7 +498,7 @@ link just hydrates the form and triggers the existing first-load compute.
   (render with `location.hash` → fields filled → chart request fired);
   i18n parity for the new keys.
 
-### 7.11 Timezone derivation from geocoded coordinates (DECIDED Q12, 2026-12-29)
+### 7.11 Timezone derivation from coordinates — the field is gone (DECIDED Q12, 2026-12-29)
 
 **Problem (owner-reported):** users don't think in timezones — they fill the
 location and don't want to fill a second, abstract field. The geocoder already
@@ -500,41 +509,50 @@ gives correct coordinates; the zone should come from them.
   reviewed against AGPL containment at implementation). Pure function
   lat/lng → IANA zone name; **no network, no API, no city database** — the
   polygon dataset ships inside the package version (bump = lockfile upgrade).
-- **Contract (additive, minor bump):** `GET /api/geocode` result gains
-  `time_zone: string | null` (IANA name derived server-side at response time,
-  or `null` when the resolver finds no zone — e.g. open ocean). Existing
-  fields unchanged; `POST /api/chart` **unchanged** (`tz` stays required XOR
-  `utc_offset_seconds` — derivation happens at pick time, never at compute
-  time, so the chart contract keeps its unambiguous input).
-- **UI (amended 2026-12-29, owner: "opinionated works better for the
-  masses"):** when a geocode pick yields a zone, the tz input is **hidden**
-  and replaced by a **read-only badge** showing the derived IANA name in the
-  input panel — **no override affordance anywhere** (owner decision: users
-  must not change this; wrong-border edge case accepted as unfixable by the
-  user — their recourse is editing coordinates or reporting it). The input
-  appears exactly when there is no derived zone to show:
-  - pick with `time_zone: null` (ocean/resolver miss) → field shown;
-  - manual lat/lon entry or geocoder-down → field shown (only zone source);
-  - coordinates edited by hand after a pick → badge **reverts to the field**
-    (the zone is no longer derived; a stale badge would lie).
-  Provenance display unchanged (it shows the same form state). Manual
-  lat/lon entry and geocoder-down paths otherwise unchanged.
+- **UI v3 (amended 2026-12-29, owner: "i don't want it showing at all —
+  this complicates user's life"; supersedes the v2 badge design from
+  changelog 1.23):** the **entire timezone block leaves the form** — IANA
+  input, fixed-offset input, mode selector, badge: all gone. The birth form
+  is date/time → address search → lat/lon → house system (§7.1 layout
+  amended: **lat/lon fields moved directly below the address-search block**,
+  owner request). Timezone appears **only in Provenance** after compute
+  (resolved zone + offset, as today). No override, no escape hatch, no
+  edge-case field — ever.
+- **Contract (bump 0.4.0 → 0.5.0):** `birth.tz` and
+  `birth.utc_offset_seconds` become **both optional, still mutually
+  exclusive** (at most one; both present → 422, as today — Pydantic model
+  validation). **Neither
+  present → backend derives the zone from `birth` lat/lon** at chart time
+  using the same resolver, then proceeds exactly as if the user had typed
+  it (DST rules, ambiguity flags, `ResolvedBirth` echo — all unchanged).
+  One present → honored verbatim (share links carrying tz/offset hydrate
+  into hidden state and are sent as-is — payload v1 keeps working).
+- **Ocean/miss → reject:** chart request with coords no zone covers →
+  **400, new error code `timezone_unresolved`** (additive enum entry) with
+  i18n messages in **en + pt-BR** ("these coordinates have no timezone…").
+  Never silently UTC, never a hidden field to fix it with.
+- **Geocode `time_zone` field:** stays in contract v0.4.0+ (harmless
+  additive info); the frontend no longer reads it — nothing to prefill
+  into anymore.
 - **Share codec: untouched** (owner decision — payload v1 keeps its tz tail;
-  the codec stays pure/synchronous/offline). Share hydration fills raw
-  coordinates → field shows (no pick state), per the table above.
+  the codec stays pure/synchronous/offline). Hydrated tz/offset lives in
+  hidden form state and reaches the API unchanged.
 - **Accuracy caveat (documented, accepted):** lookup resolves against
   **current** zone boundaries — a birth in a place that changed zones since
   (e.g. Samoa 2011) resolves to the modern zone. Same limitation as Google's
   Time Zone API; owner accepted (rules maintenance is delegated to the
   tzfpy/IANA release cycle, never ours).
-- **Failure mode:** resolver raises or misses → `time_zone: null` → field
-  shown → user types it. Geocoding itself never fails because of this.
-- **Tests:** resolver unit table (known coords → known zones, a border pair,
-  an ocean miss → null, resolver-exception → null); contract test for the new
-  field; frontend tests: pick→badge with input hidden, null/absent→field,
-  manual entry→field, post-pick coordinate edit→badge reverts to field, no
-  override affordance present, badge accessible name; i18n parity
-  (any new keys, en + pt-BR); full suites green.
+- **Failure mode:** resolver raises (not miss — miss is the 400 above) →
+  treat as `timezone_unresolved`. Geocoding itself never fails because of
+  this.
+- **Tests:** backend — chart without tz derives and computes (fixture
+  land coords), tz+offset both present → 422, ocean coords →
+  `timezone_unresolved`, share-style payload with explicit tz still honored
+  verbatim, resolver-exception → `timezone_unresolved`; frontend —
+  **invariant: no tz/offset input exists anywhere in the form**, input
+  order (address search before lat/lon), share hydration still computes,
+  DST-banner override still works without the field, i18n parity for the
+  new error key (en + pt-BR); full suites green.
 
 **Non-goals for v1 UI:** transits overlay, progressions, synastry,
 printing/PDF was a non-goal until Q9 scoped it — the §7.8 print stylesheet is
@@ -572,7 +590,7 @@ zoom/pan, light theme remain non-goals.
 | **Q9** | **PDF export approach + content** (§7.8): how should chart printing/PDF work (formerly a v1 non-goal), and what does it contain? | A) print stylesheet + `window.print()` · B) client-side jsPDF + svg2pdf · C) server-side Playwright `POST /api/export/pdf` · D) Python (WeasyPrint/ReportLab) | **DECIDED: A** — browser print + `@media print` yields decent vector-quality PDF from the existing single-screen layout (print palette flip, `@page` A4, fixed repeating provenance footer, panels forced visible). Zero new deps; foundation reusable if C is ever wanted. **D rejected**: re-implements the wheel in Python → geometry drift. **Content: wheel + positions tables** (+ birth data + provenance footer; ingresses excluded). Chrome = reference renderer, owner verifies via print preview. |
 | **Q10** | **Social preview (Open Graph)** — how should shared links look? | A) static branded card (1200×630) in `frontend/public/` · B) dynamic per-chart OG images (server-rendered) · C) no image, text-only card | **DECIDED: A** — B is impossible today (charts have no shareable URLs; server-rendering the wheel repeats Q9's rejected drift path), C looks lame. The card shows the **real ChartWheel** (screenshot of the actual component — the no-drift rule applies to OG art too), composed once at 1200×630, committed as PNG + regeneration script. Static tags in `index.html` (crawlers don't run JS) → **English copy only** (crawler metadata, exempt from en/pt-BR parity tests); `og:image` = absolute prod URL. |
 | **Q11** | **Shareable chart links** — how do users share the exact chart they're looking at? | A) server-side `/<userhash>` short links (stored mapping) · B) anchor `#c=<token>` with client-side encoded payload · C) plain readable query params in the anchor | **DECIDED: B** — A rejected: requires server-side storage of birth records (violates the stateless/no-DB doctrine §10.1, GDPR-shaped liability, geocoder ToS) and "hash" implies one-way (impossible to reconstruct) — it would be a reversible encoding anyway. C rejected by owner: wants a compact opaque-looking token. **Payload v1:** bit-packed 14 bytes (mode flag, days-since-1550, minutes+seconds of day, µ-degree lat/lon int32, house-system enum, tz XOR utc-offset) + tz name as UTF-8 tail → **base64url** (`A-Za-z0-9-_`, ~40 chars) → `#c=<token>`. Anchor transport = **birth data never reaches any server log** (fragments aren't sent over HTTP; CF/gunicorn never see it). Version nibble for future migration; invalid/foreign tokens are ignored gracefully (defaults stay). |
-| **Q12** | **Timezone field confusion** — users fill location and don't want to fill a timezone too; can the zone be derived from geocoded coordinates? | A) Google Time Zone API (2nd upstream call, billed) · B) offline lat/lng→zone lookup in backend · C) UX copy only, no derivation · D) drop tz from share payload & derive client-side | **DECIDED: B + derived-and-hidden** — offline `tzfpy` (MIT code / ODbL data, polygons ship in the package = zero data maintenance); geocode response gains `time_zone: string or null`; a pick with a zone **hides the tz input and shows a read-only badge** — no override (owner: opinionated > mass flexibility; amended 2026-12-29, supersedes the initial prefill UX). Field shows only when no zone is derived (null/miss, manual coords, geocoder-down, post-pick coord edit). D rejected by owner after review (payload v1 keeps its tz tail — codec stays offline/pure). A rejected: extra call + billing + failure mode for no accuracy gain (Google uses current boundaries too). Accuracy caveat + failure modes in §7.11. |
+| **Q12** | **Timezone field confusion** — users fill location and don't want to fill a timezone too; can the zone be derived from geocoded coordinates? | A) Google Time Zone API (2nd upstream call, billed) · B) offline lat/lng→zone lookup in backend · C) UX copy only, no derivation · D) drop tz from share payload & derive client-side | **DECIDED: B + derive-at-chart-time, field removed (v3, 2026-12-29)** — offline `tzfpy` (MIT code / ODbL data, polygons ship in the package = zero data maintenance). **The timezone block is gone from the form entirely** (owner: "i don't want it showing at all" — supersedes the v2 badge design of changelog 1.23): `birth.tz`/`utc_offset_seconds` both become optional-but-mutually-exclusive in contract 0.5.0, neither → backend derives the zone from lat/lon at chart time; resolver miss → 400 `timezone_unresolved` (en + pt-BR), never silent UTC. Zone visible only in Provenance. Geocode `time_zone` stays in contract, frontend no longer reads it. Input order amended: lat/lon below address search (§7.1). D rejected by owner after review (payload v1 keeps its tz tail — codec stays offline/pure; hydrated tz travels invisibly). A rejected: extra call + billing + failure mode for no accuracy gain (Google uses current boundaries too). Accuracy caveat + failure modes in §7.11. |
 
 ---
 
@@ -848,3 +866,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.21** | 2026-12-29 | **Release pipeline corrected after first live failure (400):** v4.7.13 source verified — Coolify's deploy API has no git-ref parameter (`uuid`+`tag` mutually exclusive; `tag` = resource label), so the workflow now **PATCHes `git_branch` to the tag** (token abilities widened to Deploy+Write) then **POSTs uuid-only**; WAF widened to exactly those two requests (host-scoped, exact paths); `--fail-with-body` added so API error bodies surface (the blind spot that hid the 400 message); tag format validated `vM.M` pre-flight. DEPLOY §8 nav/paths corrected to actual v4.7.13 UI (Zero Trust → Access controls; zone → Security rules; Keys & Tokens → API Tokens; Settings → Advanced API access; policy action `Service Auth`). |
 | **1.22** | 2026-12-29 | **Q12 decided (§7.11): timezone derivation from geocoded coordinates** — users don't want to fill a timezone after filling a location (owner-reported). Backend gains offline `tzfpy` lookup (MIT code, ODbL boundary data — polygons bundled in the package, zero data maintenance); `GET /api/geocode` results gain `time_zone: string|null` (additive contract bump); picking a result **prefills the visible, editable** tz field; `POST /api/chart` and the **share codec untouched** (owner: payload v1 keeps its tz tail). Rejected: Google Time Zone API (extra billed call, same current-boundary accuracy), client-side derivation. Accuracy caveat (modern boundaries for historical births) + null-fallback documented in §7.11. |
 | **1.23** | 2026-12-29 | **Q12 UX amended (owner): opinionated timezone — derived zone is hidden, not editable.** A geocode pick with a zone now replaces the tz input with a **read-only badge** (no override anywhere — wrong-border edge case accepted as user-unfixable, recourse = edit coordinates or report); the input shows only when no zone is derived (null/miss, manual coords, geocoder-down, post-pick coordinate edit → badge reverts). Supersedes 1.22's "prefills the visible, editable field". Contract/backend/share codec unchanged (still 0.4.0). Frontend-only + i18n keys if needed. §7.11 + Q12 updated. |
+| **1.24** | 2026-12-29 | **Q12 v3 (owner): timezone block removed from the form entirely — zone derived at chart time.** Supersedes the 1.23 badge design: no IANA input, no offset input, no mode selector, ever; zone visible only in Provenance. Contract 0.4.0 → **0.5.0**: `birth.tz`/`utc_offset_seconds` optional-but-mutually-exclusive, neither → backend derives from lat/lon (tzfpy resolver), resolver miss → 400 **`timezone_unresolved`** (en + pt-BR, never silent UTC). Geocode `time_zone` field stays, frontend stops reading it. Share codec untouched (payload v1 tz travels in hidden state). §7.1 input order amended: **lat/lon directly below address search**. §7.11 rewritten v3, Q12 row updated. |

@@ -10,12 +10,13 @@ import type { BirthFormValues } from './validation';
 
 const LIMITS = { minYear: 1550, maxYear: 2649 };
 
+/** Fresh manual entry: hidden timezone state empty (the form has no tz input). */
 function form(overrides: Partial<BirthFormValues> = {}): BirthFormValues {
   return {
     datetimeLocal: '2026-03-15T14:30:00',
     tzMode: 'iana',
-    tz: 'America/Sao_Paulo',
-    offsetSeconds: '-10800',
+    tz: '',
+    offsetSeconds: '',
     latitude: '-23.5505',
     longitude: '-46.6333',
     houseSystem: 'placidus',
@@ -42,8 +43,24 @@ describe('parseDecimal / isValidIanaZone', () => {
 });
 
 describe('validateBirthForm → ChartRequest', () => {
-  it('builds an IANA-zone request with altitude_m defaulted', () => {
+  it('validates a fresh manual entry with no timezone anywhere and omits tz/offset keys', () => {
     const result = validateBirthForm(form(), LIMITS);
+    expect(result.errors).toEqual({});
+    expect(result.request).toEqual({
+      birth: {
+        datetime_local: '2026-03-15T14:30:00',
+        latitude: -23.5505,
+        longitude: -46.6333,
+        altitude_m: 0,
+      },
+      house_system: 'placidus',
+    });
+    expect(result.request?.birth).not.toHaveProperty('tz');
+    expect(result.request?.birth).not.toHaveProperty('utc_offset_seconds');
+  });
+
+  it('sends a hydrated IANA zone verbatim with altitude_m defaulted (share link)', () => {
+    const result = validateBirthForm(form({ tz: 'America/Sao_Paulo' }), LIMITS);
     expect(result.errors).toEqual({});
     expect(result.request).toEqual({
       birth: {
@@ -55,6 +72,7 @@ describe('validateBirthForm → ChartRequest', () => {
       },
       house_system: 'placidus',
     });
+    expect(result.request?.birth).not.toHaveProperty('utc_offset_seconds');
   });
 
   it('normalizes a datetime without seconds and accepts comma decimals', () => {
@@ -67,7 +85,7 @@ describe('validateBirthForm → ChartRequest', () => {
     expect(result.request?.house_system).toBe('equal');
   });
 
-  it('sends exactly one of tz / utc_offset_seconds (XOR)', () => {
+  it('sends at most one of tz / utc_offset_seconds (hydrated XOR)', () => {
     const offset = validateBirthForm(
       form({ tzMode: 'offset', offsetSeconds: '-11028', tz: 'America/Sao_Paulo' }),
       LIMITS,
@@ -75,6 +93,14 @@ describe('validateBirthForm → ChartRequest', () => {
     expect(offset.errors).toEqual({});
     expect(offset.request?.birth.utc_offset_seconds).toBe(-11028);
     expect(offset.request?.birth.tz).toBeUndefined();
+
+    const iana = validateBirthForm(
+      form({ tzMode: 'iana', tz: 'America/Sao_Paulo', offsetSeconds: '-11028' }),
+      LIMITS,
+    );
+    expect(iana.errors).toEqual({});
+    expect(iana.request?.birth.tz).toBe('America/Sao_Paulo');
+    expect(iana.request?.birth.utc_offset_seconds).toBeUndefined();
   });
 
   it('reports i18n keys for invalid datetimes, calendar dates and year bounds', () => {
@@ -96,32 +122,39 @@ describe('validateBirthForm → ChartRequest', () => {
     ).toBeUndefined();
   });
 
-  it('validates time zone / offset fields', () => {
-    expect(validateBirthForm(form({ tz: '' }), LIMITS).errors.tz).toBe('input.errors.tzRequired');
-    expect(validateBirthForm(form({ tz: 'Not/AZone' }), LIMITS).errors.tz).toBe(
-      'input.errors.tzInvalid',
+  it('drops all tz/offset requirements: empty or invalid hidden values never error', () => {
+    expect(validateBirthForm(form({ tz: '' }), LIMITS).errors).toEqual({});
+    expect(validateBirthForm(form({ tz: 'Not/AZone' }), LIMITS).errors).toEqual({});
+    expect(validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '' }), LIMITS).errors).toEqual(
+      {},
     );
     expect(
-      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '' }), LIMITS).errors.offsetSeconds,
-    ).toBe('input.errors.offsetRequired');
-    expect(
-      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '1.5' }), LIMITS).errors
-        .offsetSeconds,
-    ).toBe('input.errors.offsetInvalid');
-    expect(
-      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '50401' }), LIMITS).errors
-        .offsetSeconds,
-    ).toBe('input.errors.offsetRange');
-    expect(
-      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '-43200' }), LIMITS).errors,
+      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '1.5' }), LIMITS).errors,
     ).toEqual({});
     expect(
-      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '50400' }), LIMITS).errors,
+      validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '50401' }), LIMITS).errors,
     ).toEqual({});
+
+    // Invalid hidden values are omitted so the backend derives from coords.
+    const badTz = validateBirthForm(form({ tz: 'Not/AZone' }), LIMITS);
+    expect(badTz.request?.birth).not.toHaveProperty('tz');
+    expect(badTz.request?.birth).not.toHaveProperty('utc_offset_seconds');
+    const badOffset = validateBirthForm(form({ tzMode: 'offset', offsetSeconds: '50401' }), LIMITS);
+    expect(badOffset.request?.birth).not.toHaveProperty('utc_offset_seconds');
+    expect(badOffset.request?.birth).not.toHaveProperty('tz');
   });
 
-  it('passes a hidden geocode-derived IANA zone through validation with no error (SPEC §7.11)', () => {
-    const derived = validateBirthForm(
+  it('accepts hydrated offset boundaries and an offset-mode share payload', () => {
+    for (const seconds of ['-43200', '50400', '-11028']) {
+      const result = validateBirthForm(form({ tzMode: 'offset', offsetSeconds: seconds }), LIMITS);
+      expect(result.errors).toEqual({});
+      expect(result.request?.birth.utc_offset_seconds).toBe(Number(seconds));
+      expect(result.request?.birth.tz).toBeUndefined();
+    }
+  });
+
+  it('passes a hydrated IANA zone through validation with no error (SPEC §7.11 v3)', () => {
+    const hydrated = validateBirthForm(
       form({
         tz: 'America/Sao_Paulo',
         latitude: '-23.5614',
@@ -129,11 +162,11 @@ describe('validateBirthForm → ChartRequest', () => {
       }),
       LIMITS,
     );
-    expect(derived.errors).toEqual({});
-    expect(derived.request?.birth.tz).toBe('America/Sao_Paulo');
-    expect(derived.request?.birth.utc_offset_seconds).toBeUndefined();
-    expect(derived.request?.birth.latitude).toBe(-23.5614);
-    expect(derived.request?.birth.longitude).toBe(-46.6559);
+    expect(hydrated.errors).toEqual({});
+    expect(hydrated.request?.birth.tz).toBe('America/Sao_Paulo');
+    expect(hydrated.request?.birth.utc_offset_seconds).toBeUndefined();
+    expect(hydrated.request?.birth.latitude).toBe(-23.5614);
+    expect(hydrated.request?.birth.longitude).toBe(-46.6559);
   });
 
   it('validates latitude and longitude ranges', () => {
@@ -177,6 +210,22 @@ describe('withOffsetPreference', () => {
     expect(later.birth.tz).toBe('America/New_York');
     // does not mutate the original request
     expect(ianaRequest.birth.offset_preference).toBeUndefined();
+  });
+
+  it('adds offset_preference for derived-zone births (neither tz nor offset sent)', () => {
+    const derived: ChartRequest = {
+      birth: {
+        datetime_local: '2026-11-01T01:30:00',
+        latitude: 40.7128,
+        longitude: -74.006,
+        altitude_m: 0,
+      },
+      house_system: 'placidus',
+    };
+    const later = withOffsetPreference(derived, 'later');
+    expect(later.birth.offset_preference).toBe('later');
+    expect(later.birth).not.toHaveProperty('tz');
+    expect(later.birth).not.toHaveProperty('utc_offset_seconds');
   });
 
   it('does not send offset_preference for fixed-offset births (ignored by contract)', () => {

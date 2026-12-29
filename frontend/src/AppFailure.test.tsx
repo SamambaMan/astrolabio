@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { mockCapabilities, mockChart, mockIngress } from './api/mocks';
+import { changeLanguage } from './i18n';
+import ptBR from './locales/pt-BR.json';
 import type { ChartRequest } from './api/types';
 import { emptyReply, installApiFetch, jsonReply } from './test/fetchStub';
 import type { ApiFetchStub } from './test/fetchStub';
@@ -21,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  void changeLanguage('en');
   vi.unstubAllGlobals();
 });
 
@@ -141,6 +144,65 @@ describe('App errors (coded API failures)', () => {
     expect(screen.queryByTestId('backend-unavailable')).not.toBeInTheDocument();
     expect(screen.queryByTestId('chart-wheel')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Compute chart' })).toBeEnabled();
+  });
+
+  it('maps a 400 timezone_unresolved error to the localized no-timezone message (SPEC §7.11 v3)', async () => {
+    api = installApiFetch({
+      chart: () =>
+        jsonReply(
+          {
+            code: 'timezone_unresolved',
+            detail: 'No time zone covers latitude 0, longitude -140',
+          },
+          400,
+        ),
+    });
+    render(<App />);
+
+    const alert = await screen.findByTestId('chart-error', {}, { timeout: 2000 });
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent(
+      'These coordinates have no time zone. Pick a location on land or enter different coordinates.',
+    );
+    expect(screen.queryByText(/No time zone covers/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('backend-unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('chart-wheel')).not.toBeInTheDocument();
+  });
+
+  it('maps a 400 timezone_unresolved to the localized pt-BR message (SPEC §7.11 v3)', async () => {
+    api = installApiFetch({
+      chart: () =>
+        jsonReply(
+          {
+            code: 'timezone_unresolved',
+            detail: 'No time zone covers latitude 0, longitude -140',
+          },
+          400,
+        ),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    await screen.findByTestId('chart-error', {}, { timeout: 2000 });
+    await user.click(screen.getByRole('button', { name: 'Português (Brasil)' }));
+    const alert = await screen.findByTestId('chart-error', {}, { timeout: 2000 });
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).toHaveTextContent(/Estas coordenadas não têm fuso horário/);
+    expect(alert).not.toHaveTextContent(/No time zone covers/);
+    expect(ptBR.errors.timezone_unresolved).toBe(alert.textContent);
+  });
+
+  it('still maps a 400 invalid_timezone (old explicit share link) to its localized copy', async () => {
+    api = installApiFetch({
+      chart: () => jsonReply({ code: 'invalid_timezone', detail: 'Unknown zone Mars/Base' }, 400),
+    });
+    render(<App />);
+
+    const alert = await screen.findByTestId('chart-error', {}, { timeout: 2000 });
+    expect(alert).toHaveTextContent(
+      'Unknown time zone. Check the IANA zone name (e.g. America/Sao_Paulo).',
+    );
+    expect(screen.queryByText(/Mars\/Base/)).not.toBeInTheDocument();
   });
 
   it('maps a non-JSON 500 with a coded internal_error body to the internal-error message', async () => {

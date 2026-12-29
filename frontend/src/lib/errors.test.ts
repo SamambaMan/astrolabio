@@ -64,9 +64,19 @@ describe('localized failure messages (branch on code, never show detail)', () =>
       failureMessage({ kind: 'api', status: 500, code: 'internal_error', detail: raw }, t),
     ).toBe('The server could not complete the computation. Please try again.');
     expect(
+      failureMessage({ kind: 'api', status: 400, code: 'timezone_unresolved', detail: raw }, t),
+    ).toBe(
+      'These coordinates have no time zone. Pick a location on land or enter different coordinates.',
+    );
+    expect(
       failureMessage({ kind: 'api', status: 502, code: 'upstream_unavailable', detail: raw }, t),
     ).toBe('The address service is unavailable right now. Enter latitude and longitude manually.');
-    for (const code of ['invalid_timezone', 'internal_error', 'upstream_unavailable'] as const) {
+    for (const code of [
+      'invalid_timezone',
+      'timezone_unresolved',
+      'internal_error',
+      'upstream_unavailable',
+    ] as const) {
       expect(failureMessage({ kind: 'api', status: 400, code, detail: raw }, t)).not.toContain(raw);
     }
   });

@@ -33,6 +33,11 @@ export function failureMessage(failure: ApiFailure, t: TFunction): string {
           max: failure.supportedYearMax ?? '…',
         });
       }
+      if (failure.code === 'timezone_unresolved') {
+        // Contract 0.5.0: neither tz nor utc_offset_seconds was sent and no
+        // IANA zone covers the coordinates (e.g. open ocean).
+        return t('errors.timezone_unresolved');
+      }
       return t(`errors.${failure.code}`, { defaultValue: t('errors.generic') });
     }
     case 'validation':
