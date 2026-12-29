@@ -363,11 +363,16 @@ git tag v1.0 && git push origin v1.0
    Create token (name `github-actions`, ability **Deploy**) → copy it.
    Leave the API IP allowlist empty (Access + WAF are the gates).
 
-5. **GitHub repo → Settings → Secrets and variables → Actions:**
+5. **GitHub credentials — environment-scoped:** Settings →
+   **Environments** → create (or rename to) **`AstrolabioSecrets`**
+   (no protection rules — releases must not require approval), then
+   inside that environment's **Secrets** / **Variables** pages:
    - Secrets: `COOLIFY_URL`=`https://<HOOK_HOST>`,
      `COOLIFY_API_TOKEN`=<token from 4>,
      `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`=<from 1>
    - Variables: `COOLIFY_APP_UUID`=<your app's UUID from its Coolify URL>
+   - The workflow declares `environment: AstrolabioSecrets` —
+     repo-level secrets are NOT read by this pipeline.
 
 6. **Kill push-deploys:** GitHub → Settings → **Webhooks** → delete the
    old Coolify webhook (it never fired — Coolify was LAN-only); Coolify →

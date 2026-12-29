@@ -22,6 +22,10 @@ jobs:
   coolify:
     name: Deploy tag to Coolify
     runs-on: ubuntu-latest
+    # Secrets/variables live in this GitHub environment (owner decision:
+    # environment-scoped credentials, renamed from the accidental
+    # AstrolabioCoolify). No protection rules on it — runs proceed freely.
+    environment: AstrolabioSecrets
     steps:
       - name: Trigger Coolify deploy of the tagged ref
         env:

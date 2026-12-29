@@ -679,7 +679,9 @@ proven by the app's own route). The hostname is a non-dictionary
 public — management planes must not be discoverable).
 
 **Credential inventory (names only; values live in GitHub
-Secrets/variables + Coolify + Cloudflare, never in the repo):**
+Secrets/variables + Coolify + Cloudflare, never in the repo — stored in
+the GitHub **environment `AstrolabioSecrets`**; the workflow declares
+`environment:`, so environment-scoped credentials are the ones read):**
 
 | Where | Name | Purpose |
 |---|---|---|
@@ -788,3 +790,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.17** | 2026-12-29 | **Q10 decided: social preview = static branded OG card** — new §7.9 specifies the 1200×630 card (screenshot of the real ChartWheel, no redrawn geometry), required `<meta>` tags in `frontend/index.html` with absolute `og:image` URL, English-only crawler metadata (exempt from i18n parity), PNG-header size/weight test invariants. Dynamic per-chart OG rejected (no shareable chart URLs; server-rendered wheel = Q9's rejected drift path). |
 | **1.18** | 2026-12-29 | **Q11 decided: shareable chart links = anchor + bit-packed token (SPEC §7.10)** — `#c=<base64url>` payload v1 (14/18-byte bit-pack: date/time to the second, µ-degree coords, house system, tz XOR offset per §6.1); server-side `/<userhash>` rejected (stateless/no-DB doctrine, 'hash' is one-way anyway); anchor chosen so birth data never reaches CF/gunicorn logs. Share button (i18n ×2) + hash hydration of the existing first-load compute. Frontend-only, contract unchanged. |
 | **1.19** | 2026-12-29 | **Release process decided: tag-gated prod deploys (SPEC §10.9)** — `main` pushes never deploy; version tags (`vM.M`) trigger `.github/workflows/deploy.yml` → Coolify `POST /api/v1/deploy?uuid&tag` through a Cloudflare Access-gated tunnel route (service-token headers) so LAN-only Coolify gains a CI path without binding a public port; push-to-deploy webhook retired. Credential inventory (names only) in §10.9, setup runbook + failure modes in DEPLOY.md §8. |
+| **1.20** | 2026-12-29 | **Release credentials moved to GitHub environment `AstrolabioSecrets`** (owner decision) — the workflow job now declares `environment: AstrolabioSecrets`; secrets/variables live environment-scoped (renamed from an accidentally-created environment). DEPLOY §8 step 5 updated. No code/behavior change beyond credential scope. |
