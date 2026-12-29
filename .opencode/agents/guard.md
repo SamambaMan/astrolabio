@@ -34,6 +34,11 @@ frontend standards), §5 (vendored data + SHA256SUMS), §11 (workflow).
 1. Deny-list files present or tracked: `.env` (real, non-example), `*.bsp`,
    `*.se1`, `.venv/`, `node_modules/`, `dist/`, `__pycache__/`, `*.pyc`,
    `.DS_Store` — also verify `.gitignore` covers each category.
+1b. **GCP/account identifiers (owner hard rule, SPEC §10.6/§10.7):** read the
+   gitignored `LOCAL-REFS.md` at the repo root — **every value it lists must
+   be absent** from all tracked/staged content (project id/number, billing
+   account ids, key uid, authed account email). Also pattern-block any
+   `AIza…` key and billing-account-shaped ids (`\d{6}-\d{6}-\d{6}`).
 2. Secrets in any committable file: `-----BEGIN … PRIVATE KEY`, `AIza[0-9A-Za-z_-]{35}`,
    `AKIA[0-9A-Z]{16}`, `ghp_/gho_[A-Za-z0-9]{36}`, `sk-[A-Za-z0-9]{20,}`,
    high-entropy strings in non-data files (judge context — checksums in

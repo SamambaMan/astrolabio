@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+# Local developer references with GCP/account identifiers (SPEC §10.6/§10.7)
+LOCAL-REFS.md
 
 # ── Python / uv (backend) ───────────────────────────────────────
 __pycache__/
