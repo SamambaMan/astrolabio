@@ -171,6 +171,24 @@ describe('locale files (en source, pt-BR parity)', () => {
     );
   });
 
+  it('provide the footer feedback copy in both languages (SPEC §7.1 element 7)', () => {
+    for (const key of ['app.footerIssues', 'app.footerIssuesLink']) {
+      expect(enFlat[key], `en:${key}`).toBeTruthy();
+      expect(ptFlat[key], `pt-BR:${key}`).toBeTruthy();
+    }
+    expect(enFlat['app.footerIssues']).toBe(
+      'Mercury retrograde is not an excuse. Found a bug or have a suggestion?',
+    );
+    expect(enFlat['app.footerIssuesLink']).toBe('Open an issue');
+    expect(ptFlat['app.footerIssues']).toBe(
+      'Mercúrio retrógrado não é desculpa. Achou um bug ou tem uma sugestão?',
+    );
+    expect(ptFlat['app.footerIssuesLink']).toBe('Abra uma issue');
+    // Real translation, not copies of the English source.
+    expect(ptFlat['app.footerIssues']).not.toBe(enFlat['app.footerIssues']);
+    expect(ptFlat['app.footerIssuesLink']).not.toBe(enFlat['app.footerIssuesLink']);
+  });
+
   it('provide the timezone_unresolved error message in both languages (SPEC §7.11 v3, contract 0.5.0)', () => {
     for (const key of ['errors.timezone_unresolved', 'errors.invalid_timezone']) {
       expect(enFlat[key], `en:${key}`).toBeTruthy();

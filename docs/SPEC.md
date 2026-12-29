@@ -324,9 +324,9 @@ in place.
 │ header: Astrolabio · language switch (§7.6) · About/Method  │
 ├──────────────┬───────────────────────────────────────────────┤
 │ input panel  │                                               │
-│ date/time/tz │              CHART WHEEL (SVG)                │
-│ lat/lon or   │   outer ring: 13 unequal constellation        │
-│ geocode      │   sectors · inner ring: house cusps           │
+│ date/time    │              CHART WHEEL (SVG)                │
+│ geocode      │   outer ring: 13 unequal constellation        │
+│ lat/lon      │   sectors · inner ring: house cusps           │
 │ house system │   bodies + Rx markers · aspect lines          │
 │ [Compute]    │   hover tooltips · row↔wheel linking          │
 │ DST banner   │                                               │
@@ -372,6 +372,17 @@ in place.
    annotations where the tool deviates from convention (e.g. a "why is this
    sector small?" hint on the wheel). Educational copy is part of the product's
    identity, not decoration.
+7. **Screen footer (amended 2026-12-30, owner request)** — the existing
+   credits line gains a second line: a **humorous call for feedback linking
+   to GitHub Issues** (`https://github.com/SamambaMan/astrolabio/issues`,
+   real `<a>` opening in a new tab, `rel="noopener noreferrer"`). Owner-
+   chosen copy, both locales (i18n keys, parity tests apply):
+   - en: *"Mercury retrograde is not an excuse. Found a bug or have a
+     suggestion? Open an issue."*
+   - pt-BR: *"Mercúrio retrógrado não é desculpa. Achou um bug ou tem uma
+     sugestão? Abra uma issue."*
+   Stays inside the existing footer element (already `data-print="hide"` —
+   print output unchanged, §7.8).
 
 **Theming (DECIDED):** dark observatory theme — near-black blue background,
 light text, gold/cyan accents; the wheel SVG is designed for dark. Tailwind
@@ -868,3 +879,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.23** | 2026-12-29 | **Q12 UX amended (owner): opinionated timezone — derived zone is hidden, not editable.** A geocode pick with a zone now replaces the tz input with a **read-only badge** (no override anywhere — wrong-border edge case accepted as user-unfixable, recourse = edit coordinates or report); the input shows only when no zone is derived (null/miss, manual coords, geocoder-down, post-pick coordinate edit → badge reverts). Supersedes 1.22's "prefills the visible, editable field". Contract/backend/share codec unchanged (still 0.4.0). Frontend-only + i18n keys if needed. §7.11 + Q12 updated. |
 | **1.24** | 2026-12-29 | **Q12 v3 (owner): timezone block removed from the form entirely — zone derived at chart time.** Supersedes the 1.23 badge design: no IANA input, no offset input, no mode selector, ever; zone visible only in Provenance. Contract 0.4.0 → **0.5.0**: `birth.tz`/`utc_offset_seconds` optional-but-mutually-exclusive, neither → backend derives from lat/lon (tzfpy resolver), resolver miss → 400 **`timezone_unresolved`** (en + pt-BR, never silent UTC). Geocode `time_zone` field stays, frontend stops reading it. Share codec untouched (payload v1 tz travels in hidden state). §7.1 input order amended: **lat/lon directly below address search**. §7.11 rewritten v3, Q12 row updated. |
 | **1.25** | 2026-12-30 | **§10.5 implemented — CI pipeline (`.github/workflows/ci.yml`)** (owner: "full test run for every main push"). Four jobs, no secrets: **backend** (ruff check/format, mypy, pytest — uv 0.12.10 pinned to the Dockerfile, sha256-pinned data fetch + cache), **oracle** (`pytest -m oracle` with `--group oracle`, the only place AGPL pyswisseph installs; `.se1` downloaded at test time), **frontend** (lint/typecheck/test/build/format:check + `gen:api` freshness gate), **image** (all three Dockerfile targets — prod first with the `check_agpl.py` containment probe, then dev, then test — buildx with GHA layer cache, so Dockerfile breaks surface on push, not at release; owner decision: "build our docker image"). Triggers: push to main + PRs to main; concurrency cancels stale runs; `permissions: contents: read`. §10.5 heading updated (repo has been under VC since 1.15). |
+| **1.26** | 2026-12-30 | **Screen footer gains a feedback line (§7.1 element 7, owner request):** humorous bug-report call-to-action linking to GitHub Issues (`github.com/SamambaMan/astrolabio/issues`, new tab, noopener). Owner-chosen copy in both locales — en: "Mercury retrograde is not an excuse…" / pt-BR: "Mercúrio retrógrado não é desculpa…" (new i18n keys, parity). Lives inside the existing `data-print="hide"` footer (print unaffected). §7 ASCII diagram reconciled (removed stale `tz` field, input order per §7.1). Frontend-only, contract unchanged. |

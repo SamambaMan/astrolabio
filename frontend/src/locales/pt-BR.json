@@ -4,7 +4,9 @@
     "tagline": "O céu real, não a convenção",
     "pageTitle": "Astrolabio — mapa natal nas 13 constelações reais",
     "skipToContent": "Pular para o mapa",
-    "footer": "Astrolabio · posições de Skyfield + JPL DE440 · fronteiras: IAU 1930 (B1875) · datas e números seguem seu idioma e fuso horário."
+    "footer": "Astrolabio · posições de Skyfield + JPL DE440 · fronteiras: IAU 1930 (B1875) · datas e números seguem seu idioma e fuso horário.",
+    "footerIssues": "Mercúrio retrógrado não é desculpa. Achou um bug ou tem uma sugestão?",
+    "footerIssuesLink": "Abra uma issue"
   },
   "nav": {
     "about": "Sobre e método",

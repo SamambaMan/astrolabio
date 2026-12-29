@@ -533,7 +533,19 @@ export default function App() {
         data-print="hide"
         className="mx-auto w-full max-w-[1400px] px-4 pb-6 pt-2 text-center text-[11px] text-night-400 sm:px-6"
       >
-        {t('app.footer')}
+        <p>{t('app.footer')}</p>
+        <p className="mt-1">
+          {t('app.footerIssues')}{' '}
+          <a
+            href="https://github.com/SamambaMan/astrolabio/issues"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-night-300 underline decoration-dotted underline-offset-4 hover:text-gold-200"
+          >
+            {t('app.footerIssuesLink')}
+          </a>
+          .
+        </p>
       </footer>
 
       {/* Repeating provenance footer on every printed page (SPEC §7.8) */}

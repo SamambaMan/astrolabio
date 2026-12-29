@@ -4,7 +4,9 @@
     "tagline": "The real sky, not the convention",
     "pageTitle": "Astrolabio — natal chart on the 13 real constellations",
     "skipToContent": "Skip to chart",
-    "footer": "Astrolabio · positions from Skyfield + JPL DE440 · boundaries: IAU 1930 (B1875) · dates and numbers follow your language and time zone."
+    "footer": "Astrolabio · positions from Skyfield + JPL DE440 · boundaries: IAU 1930 (B1875) · dates and numbers follow your language and time zone.",
+    "footerIssues": "Mercury retrograde is not an excuse. Found a bug or have a suggestion?",
+    "footerIssuesLink": "Open an issue"
   },
   "nav": {
     "about": "About & Method",

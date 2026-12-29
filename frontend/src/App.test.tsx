@@ -358,6 +358,33 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('renders the footer feedback link to GitHub Issues in both languages (SPEC §7.1 element 7)', async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    const footer = document.querySelector('footer');
+    expect(footer).toHaveAttribute('data-print', 'hide');
+    expect(footer).toHaveTextContent(
+      'Mercury retrograde is not an excuse. Found a bug or have a suggestion? Open an issue.',
+    );
+    const openIssue = within(footer as HTMLElement).getByRole('link', { name: 'Open an issue' });
+    expect(openIssue).toHaveAttribute('href', 'https://github.com/SamambaMan/astrolabio/issues');
+    expect(openIssue).toHaveAttribute('target', '_blank');
+    expect(openIssue).toHaveAttribute('rel', 'noopener noreferrer');
+
+    await user.click(screen.getByRole('button', { name: 'Português (Brasil)' }));
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Calcular mapa' })).toBeInTheDocument(),
+    );
+    expect(footer).toHaveTextContent(
+      'Mercúrio retrógrado não é desculpa. Achou um bug ou tem uma sugestão? Abra uma issue.',
+    );
+    const abrirIssue = within(footer as HTMLElement).getByRole('link', { name: 'Abra uma issue' });
+    expect(abrirIssue).toHaveAttribute('href', 'https://github.com/SamambaMan/astrolabio/issues');
+    expect(abrirIssue).toHaveAttribute('target', '_blank');
+    expect(abrirIssue).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('renders ingress and provenance tabs with year-over-year deltas and response meta', async () => {
     const user = userEvent.setup();
     await renderApp();
