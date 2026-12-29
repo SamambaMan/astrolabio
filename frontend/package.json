@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "gen:api": "openapi-typescript ../backend/openapi.yaml -o src/api/schema.ts"
+    "gen:api": "openapi-typescript ../backend/openapi.yaml -o src/api/schema.ts",
+    "og:generate": "node scripts/generate-og.mjs"
   },
   "dependencies": {
     "i18next": "^27.2.17",

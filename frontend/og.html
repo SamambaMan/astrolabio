@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1200, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <title>Astrolabio — Open Graph card (dev-time render target)</title>
+  </head>
+  <body>
+    <!--
+      Dev-time render target for scripts/generate-og.mjs (SPEC §7.9, Q10).
+      This page is NOT part of the production build (Vite builds index.html only);
+      the script screenshots this page (the REAL ChartWheel component + brand
+      typography) at 1200x630 and writes public/og.png.
+    -->
+    <div id="og-root"></div>
+    <script type="module" src="/src/og.tsx"></script>
+  </body>
+</html>
