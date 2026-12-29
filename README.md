@@ -1,6 +1,11 @@
 # ✦ Astrolabio
 
-**A natal chart tool that refuses to lie about the sky.**
+[![CI](https://github.com/SamambaMan/astrolabio/actions/workflows/ci.yml/badge.svg)](https://github.com/SamambaMan/astrolabio/actions/workflows/ci.yml)
+[![Release](https://github.com/SamambaMan/astrolabio/actions/workflows/deploy.yml/badge.svg)](https://github.com/SamambaMan/astrolabio/actions/workflows/deploy.yml)
+[![Live](https://img.shields.io/badge/live-astrolabio.samamba.dev-2f6feb)](https://astrolabio.samamba.dev)
+
+**A natal chart tool that refuses to lie about the sky.** →
+**[astrolabio.samamba.dev](https://astrolabio.samamba.dev)**
 
 Mainstream astrology software draws you 12 tidy 30° slices of zodiac and calls
 it a day. The real sky never got the memo. Astrolabio computes your chart from
@@ -31,12 +36,17 @@ ephemeris, arcsecond-grade positions, and a stubborn commitment to showing you
   computation time. If a number can't explain itself, we don't show it.
 - 🌐 **Bilingual UI** (English / Português), dark observatory theme, single
   screen, keyboard-accessible wheel.
+- 🧭 **No timezone field** — type an address (or coordinates), press
+  *Compute*, and the time zone is derived server-side from where/when the
+  sky was. The provenance panel always tells you exactly which zone was
+  used.
 
 ## Quickstart
 
 Prerequisites: [`uv`](https://docs.astral.sh/uv/), Node LTS (see
-`frontend/.nvmrc`), and that's it. (Docker/Compose arrives with the deploy
-milestone.)
+`frontend/.nvmrc`), and that's it. Prefer containers? `docker compose up --build`
+serves the whole app (prod image, SPA included) on **http://localhost:8000** —
+skip everything below.
 
 ```sh
 # 1. Fetch the sky (≈120 MB DE440 + boundaries + Chiron table; checksummed)
@@ -63,7 +73,7 @@ geocoded address search, see `docs/GCP.md` (one API key, server-side only).
 # Backend — default suite never touches the AGPL oracle
 cd backend
 uv run ruff check . && uv run ruff format --check . && uv run mypy src
-uv run pytest                       # 199 tests
+uv run pytest                       # 233 tests
 
 # Oracle accuracy suite (Swiss Ephemeris as independent judge; dev-only)
 uv sync --group dev --group oracle
@@ -74,16 +84,23 @@ cd frontend
 npm run lint && npm run typecheck && npm run test && npm run build
 ```
 
+Every push to `main` runs all of the above (plus `gen:api` freshness and
+builds of **all three** Dockerfile targets with an AGPL-containment probe)
+in CI — `.github/workflows/ci.yml`, zero secrets.
+
 ## Repository map
 
 ```text
 docs/SPEC.md        ← the law of the land: accuracy doctrine, decisions, workflow
+docs/DEPLOY.md      ← production runbook: Coolify, Cloudflare gates, tag-gated releases
 docs/BUGS.md        ← human-found bugs only (agents log elsewhere, on purpose)
 docs/GCP.md         ← Google Geocoder setup runbook
 backend/openapi.yaml← the API contract (single source of truth; types are generated from it)
 backend/src/        ← pure calculation core (web-free) + thin FastAPI adapter
 backend/data/       ← vendored sky data (small files committed; DE440 fetched + SHA256-pinned)
 frontend/src/       ← Vite + React + TS + Tailwind; generated API types; i18n en/pt-BR
+compose.yaml + backend/Dockerfile ← multi-stage containers (prod/dev/test; AGPL containment enforced)
+.github/workflows/  ← ci.yml (quality gates, every main push) + deploy.yml (tag → production)
 .opencode/agents/   ← the crew: architect, devs, testers, engineer, guard
 ```
 
@@ -100,15 +117,20 @@ before any code exists — and every decision is traceable in its changelog.
 
 ## Status
 
-v1 in active development. Core math, API, and UI are up with all gates green;
-deploy artifacts (Docker/Compose/Coolify) are the next milestone. Accuracy
-targets aren't marketing — they're test assertions.
+**Live in production** at [astrolabio.samamba.dev](https://astrolabio.samamba.dev)
+— served from the owner's own infrastructure through a Cloudflare Tunnel with
+zero open ports (`docs/DEPLOY.md`). Every push to `main` runs the full gate
+suite in CI; **production only ships from `vM.M` tags** through a three-gate
+release pipeline (Cloudflare Access service token → host-scoped WAF → Coolify
+API — `docs/DEPLOY.md` §8). Accuracy targets aren't marketing — they're test
+assertions.
 
 ## Documentation
 
 | Doc | What's inside |
 |---|---|
 | [`docs/SPEC.md`](docs/SPEC.md) | Full specification: accuracy doctrine, algorithms, decision log, standards, workflow |
+| [`docs/DEPLOY.md`](docs/DEPLOY.md) | Production runbook: infrastructure, gates, release process, live-deploy record |
 | [`docs/BUGS.md`](docs/BUGS.md) | Bug register (human-found, append-only) |
 | [`docs/GCP.md`](docs/GCP.md) | Google Cloud geocoder setup, step by step |
 | [`backend/openapi.yaml`](backend/openapi.yaml) | The API contract |
