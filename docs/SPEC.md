@@ -658,10 +658,16 @@ SPEC changelog/escalations, §11.2). Owner reports → coordinator routes the fi
 **Production deploys happen only for version tags, never for `main`
 pushes.** Owner convention: tags are `vM.M` (e.g. `v1.0`, `v1.1`).
 
-Flow: `git tag v1.0 && git push origin v1.0` → GitHub Actions
-(`.github/workflows/deploy.yml`, triggers on `push: tags: v*`) →
-`POST <HOOK_HOST>/api/v1/deploy?uuid=<app>&tag=<tag>` with four credentials
-→ Coolify builds **that exact tag** → prod. `main` pushes do nothing
+Flow: `git tag v1.2 && git push origin v1.2` → GitHub Actions
+(`.github/workflows/deploy.yml`, triggers on `push: tags: v*`, job
+declares `environment: AstrolabioSecrets`) → **two calls** through the
+gates: `PATCH /api/v1/applications/<uuid>` setting `git_branch=<tag>`
+(Write ability; Coolify's deploy API has **no git-ref parameter** —
+`uuid`+`tag` are mutually exclusive and `tag` means a Coolify resource
+*label*, verified in v4.7.13 source; the ref comes from the Branch
+field, checked out via `git clone -b`, which accepts tags) →
+`POST /api/v1/deploy?uuid=<uuid>` (Deploy ability) → Coolify builds
+**that exact tag** → prod. The WAF allows exactly these two requests. `main` pushes do nothing
 (the old push-to-deploy webhook is disabled/removed).
 
 **Why GitHub can reach a LAN-only Coolify:** the call traverses a
@@ -669,7 +675,7 @@ Cloudflare Tunnel route (`<HOOK_HOST>` → loopback panel port; real hostname gi
 gated by **three independent controls**: (1) a Cloudflare Access
 self-hosted application with a **service-token-only** policy (no human
 login exists on this host — not even for the owner; browsers always get
-403), (2) a **WAF custom rule** allowing only `POST /api/v1/deploy*` and
+403), (2) a **WAF custom rule** allowing only the two release requests (`POST /api/v1/deploy` + `PATCH /api/v1/applications/<uuid>`) and
 blocking everything else at the edge (Coolify unreachable and
 un-fingerprintable from the internet), (3) the Coolify API token
 itself. **No remote panel access, ever** — the panel stays LAN/SSH-local;
@@ -686,7 +692,7 @@ the GitHub **environment `AstrolabioSecrets`**; the workflow declares
 | Where | Name | Purpose |
 |---|---|---|
 | GH secret | `COOLIFY_URL` | `https://<HOOK_HOST>` (value from `LOCAL-REFS.md`) |
-| GH secret | `COOLIFY_API_TOKEN` | Coolify API token, **deploy** ability |
+| GH secret | `COOLIFY_API_TOKEN` | Coolify API token, **Deploy + Write** abilities (Write for the branch PATCH; resource-scoped to the app) |
 | GH secret | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Access service token (CI) |
 | GH variable | `COOLIFY_APP_UUID` | target application UUID |
 
@@ -791,3 +797,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.18** | 2026-12-29 | **Q11 decided: shareable chart links = anchor + bit-packed token (SPEC §7.10)** — `#c=<base64url>` payload v1 (14/18-byte bit-pack: date/time to the second, µ-degree coords, house system, tz XOR offset per §6.1); server-side `/<userhash>` rejected (stateless/no-DB doctrine, 'hash' is one-way anyway); anchor chosen so birth data never reaches CF/gunicorn logs. Share button (i18n ×2) + hash hydration of the existing first-load compute. Frontend-only, contract unchanged. |
 | **1.19** | 2026-12-29 | **Release process decided: tag-gated prod deploys (SPEC §10.9)** — `main` pushes never deploy; version tags (`vM.M`) trigger `.github/workflows/deploy.yml` → Coolify `POST /api/v1/deploy?uuid&tag` through a Cloudflare Access-gated tunnel route (service-token headers) so LAN-only Coolify gains a CI path without binding a public port; push-to-deploy webhook retired. Credential inventory (names only) in §10.9, setup runbook + failure modes in DEPLOY.md §8. |
 | **1.20** | 2026-12-29 | **Release credentials moved to GitHub environment `AstrolabioSecrets`** (owner decision) — the workflow job now declares `environment: AstrolabioSecrets`; secrets/variables live environment-scoped (renamed from an accidentally-created environment). DEPLOY §8 step 5 updated. No code/behavior change beyond credential scope. |
+| **1.21** | 2026-12-29 | **Release pipeline corrected after first live failure (400):** v4.7.13 source verified — Coolify's deploy API has no git-ref parameter (`uuid`+`tag` mutually exclusive; `tag` = resource label), so the workflow now **PATCHes `git_branch` to the tag** (token abilities widened to Deploy+Write) then **POSTs uuid-only**; WAF widened to exactly those two requests (host-scoped, exact paths); `--fail-with-body` added so API error bodies surface (the blind spot that hid the 400 message); tag format validated `vM.M` pre-flight. DEPLOY §8 nav/paths corrected to actual v4.7.13 UI (Zero Trust → Access controls; zone → Security rules; Keys & Tokens → API Tokens; Settings → Advanced API access; policy action `Service Auth`). |

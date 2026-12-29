@@ -308,21 +308,29 @@ somewhere (domain row *or* instance settings).
 The trigger chain:
 
 ```
-git tag v1.0 && git push origin v1.0
+git tag v1.2 && git push origin v1.2
   → GitHub Actions (.github/workflows/deploy.yml, on: push tags v*)
-  → POST https://<HOOK_HOST>/api/v1/deploy?uuid=<app>&tag=v1.0
-      headers: Authorization: Bearer <Coolify token>
-               CF-Access-Client-Id/Secret  <Access service token>
+  → call 1: PATCH https://<HOOK_HOST>/api/v1/applications/<uuid>
+            body {"git_branch":"v1.2"}   (Write ability)
+  → call 2: POST  https://<HOOK_HOST>/api/v1/deploy?uuid=<uuid>
+                                    (Deploy ability)
+      both with headers: Authorization: Bearer <Coolify token>
+                         CF-Access-Client-Id/Secret  <Access service token>
+  (Why two calls: Coolify's deploy API has NO git-ref parameter — uuid
+  and `tag` are mutually exclusive, and `tag` means a Coolify resource
+  LABEL, not a git ref (verified in v4.7.13 source). The ref comes from
+  the app's Branch field, checked out via `git clone -b`, which accepts
+  tags.)
   → Gate 1: Cloudflare Access — service-token policy ONLY (no human login)
-  → Gate 2: WAF custom rule — only POST /api/v1/deploy* passes, all else blocked at edge
-  → Gate 3: Coolify API token (Bearer, deploy ability)
+  → Gate 2: WAF custom rule — only the deploy POST and the app-branch PATCH pass, all else blocked at edge
+  → Gate 3: Coolify API token (Bearer, Deploy + Write abilities)
   → Tunnel (host loopback) → Coolify builds the tagged ref → prod
 ```
 
 ### One-time setup (owner, ~15 min)
 
-> **No remote panel access — ever.** This host exists for one POST
-> endpoint; there is no human login on it (not even for you). The Coolify
+> **No remote panel access — ever.** This host exists only for the
+> pair of release endpoints; there is no human login on it (not even for you). The Coolify
 > panel stays exactly as private as it is today (LAN/SSH). The tunnel
 > route reaches the panel over **host loopback** (`127.0.0.1`), which
 > works regardless of the panel's bind address — your live app route
@@ -332,25 +340,33 @@ git tag v1.0 && git push origin v1.0
 > tunnel route — certificate-transparency logs surface new hostnames
 > within minutes, and the route must never exist unprotected.
 
-1. **Cloudflare Access (Gate 1)** — one.dash.cloudflare.com → Access →
-   Applications → Add → **Self-hosted** → domain `<HOOK_HOST>`:
-   - **Only** policy: Include → **Service token** → Create service token
-     → copy **Client ID** and **Client Secret** (→ GitHub next).
+1. **Cloudflare Access (Gate 1)** — one.dash.cloudflare.com → **Zero
+   Trust → Access controls → Service credentials → Service Tokens** →
+   Create Service Token (name `github-actions`, duration: non-expiring)
+   → copy **Client ID** + **Client Secret** (shown once) → then
+   **Access controls → Applications** → Add → **Self-hosted** → domain
+   `<HOOK_HOST>`:
+   - **Only** policy: Include → **Service token** → select it.
+     ⚠️ Policy **Action = `Service Auth`**, NOT `Allow` (Cloudflare warns:
+     Allow with only service-token selectors would demand an identity
+     provider — Service Auth authenticates machine clients by token).
    - **Do NOT add an email/identity policy** — that would create a human
      login path to the panel. Service-token-only means every browser gets
      403, permanently.
 
-2. **WAF custom rule (Gate 2)** — Cloudflare → Security → **WAF** →
-   Custom rules → Create rule:
-   - Expression (Expression Editor, raw):
-     `http.host eq "<HOOK_HOST>" and not (http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST")`
+2. **WAF custom rule (Gate 2)** — zone `samamba.dev` → **Security** →
+   **Security rules** (or WAF) → **Custom rules** → Create rule:
+   - Expression (Expression Editor, raw — one line; substitute both
+     `<HOOK_HOST>` and `<APP_UUID>`):
+     `http.host eq "<HOOK_HOST>" and not ((http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST") or (http.request.uri.path eq "/api/v1/applications/<APP_UUID>" and http.request.method eq "PATCH"))`
    - Action: **Block**
    - ⚠️ The `http.host` condition is **mandatory**: Custom Rules are
      zone-wide, and without it this rule would block
      `astrolabio.samamba.dev` (your whole site) too.
-   - This host now answers *only* `POST /api/v1/deploy*` (and only past
-     Gate 1); panel UI, `/login`, every other API path die at the edge —
-     Coolify is unreachable and un-fingerprintable from the internet.
+   - Exactly **two** requests survive on this host: the deploy POST and
+     the app-branch PATCH (release calls only) — panel UI, `/login`,
+     every other API path dies at the edge; Coolify is unreachable and
+     un-fingerprintable from the internet.
 
 3. **Tunnel route (the hook)** — Cloudflare → Networking → Tunnels →
    your tunnel → Routes → Add route (Published Application):
@@ -359,9 +375,14 @@ git tag v1.0 && git push origin v1.0
    port. (Auto-creates the DNS CNAME; delete any pre-existing record for
    that name first. Record hostname+port in `LOCAL-REFS.md`.)
 
-4. **Coolify API (Gate 3)** — panel → Settings → **API** → enable →
-   Create token (name `github-actions`, ability **Deploy**) → copy it.
-   Leave the API IP allowlist empty (Access + WAF are the gates).
+4. **Coolify API (Gate 3)** — panel (v4.7.13 paths):
+   - **Settings → Advanced → API access** → **Enabled** (the API-token
+     page shows a red "API access is turned off" callout until you do)
+   - **Keys & Tokens → API Tokens** → Create: name `github-actions`,
+     expiry `Never`, abilities **`Deploy` + `Write`** ☑ (Write is needed
+     by the branch-PATCH call; scope Resources to the Astrolabio app for
+     least privilege) → copy the token (shown once)
+   - Leave the API IP allowlist empty (Access + WAF are the gates).
 
 5. **GitHub credentials — environment-scoped:** Settings →
    **Environments** → create (or rename to) **`AstrolabioSecrets`**
@@ -385,8 +406,9 @@ git tag v1.0 && git push origin v1.0      # release
 # watch: GitHub → Actions → "deploy-release" → then Coolify → app → Deployments
 ```
 
-Rollback = redeploy any existing tag (same API with an older `tag=`, or
-the Coolify UI's deployment history).
+Rollback = redeploy any older tag: re-run the workflow for that tag
+(the pipeline PATCHes `git_branch` then POSTs uuid-only), or pick a
+previous deployment in the Coolify UI's history and redeploy it..
 
 ### Troubleshooting
 
@@ -394,6 +416,8 @@ the Coolify UI's deployment history).
 |---|---|
 | Action fails **403** | Access rejected it — service-token headers/secret wrong, or the service-token policy missing |
 | Action fails **401** | Coolify token wrong/expired, or API disabled (step 4) |
+| Branch-PATCH step fails **403** | token lacks the **Write** ability (step 4), or the WAF rule blocks PATCH (step 2 expression) |
+| Old error `400 "You can only use uuid or tag, not both"` | a pre-fix workflow sent `?uuid&tag` — the pipeline now PATCHes `git_branch` then POSTs uuid-only |
 | Action fails **404** | `COOLIFY_APP_UUID` wrong (check the app's Coolify URL) |
 | Action succeeds but wrong code | tag pushed before the workflow file existed — retag after this lands on `main` |
 | Any browser to `<HOOK_HOST>` gets 403 | **correct by design** — no human login exists there |

@@ -1,12 +1,18 @@
 # Release pipeline (SPEC §10.9): production deploys happen ONLY on
-# version tags (vM.M), never on main pushes. The workflow triggers
-# Coolify's deploy API for the tagged ref, through a Cloudflare
-# Access-gated tunnel route (service-token headers), so Coolify itself
-# stays unreachable to the raw internet.
+# version tags (vM.M), never on main pushes.
 #
-# Required GitHub configuration (see docs/DEPLOY.md §8):
-#   Secrets:  COOLIFY_URL, COOLIFY_API_TOKEN, CF_ACCESS_CLIENT_ID,
-#             CF_ACCESS_CLIENT_SECRET
+# Why two calls: Coolify's deploy API has NO git-ref parameter — `uuid`
+# and `tag` are mutually exclusive (400 if both), and `tag` there means a
+# Coolify *resource label*, not a git ref (verified against v4.7.13
+# source). The git ref comes from the application's Branch field, and
+# Coolify checks it out with `git clone -b <field>`, which accepts tags.
+# So the pipeline: (1) PATCH the app's git_branch to the tag (needs the
+# Write ability), (2) POST the deploy by uuid (Deploy ability).
+#
+# Required GitHub configuration — GitHub environment `AstrolabioSecrets`
+# (see docs/DEPLOY.md §8):
+#   Secrets:  COOLIFY_URL, COOLIFY_API_TOKEN (abilities: Deploy + Write),
+#             CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET
 #   Variable: COOLIFY_APP_UUID
 name: deploy-release
 
@@ -22,12 +28,38 @@ jobs:
   coolify:
     name: Deploy tag to Coolify
     runs-on: ubuntu-latest
-    # Secrets/variables live in this GitHub environment (owner decision:
-    # environment-scoped credentials, renamed from the accidental
-    # AstrolabioCoolify). No protection rules on it — runs proceed freely.
+    # Credentials live in this GitHub environment (owner decision;
+    # environment-scoped). No protection rules — runs proceed freely.
     environment: AstrolabioSecrets
     steps:
-      - name: Trigger Coolify deploy of the tagged ref
+      - name: Validate tag format (vM.M convention, SPEC §10.9)
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+(\.[0-9]+)*$'; then
+            echo "::error::Tag '$TAG' does not match the vM.M convention (example: v1.2)"
+            exit 1
+          fi
+          echo "Releasing tag ${TAG}"
+
+      - name: Check configuration
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in COOLIFY_URL COOLIFY_API_TOKEN COOLIFY_APP_UUID CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not configured"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "All five credentials resolved from AstrolabioSecrets."
+
+      - name: Point the application at the tag (git_branch)
         env:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
@@ -37,18 +69,36 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          missing=0
-          for v in COOLIFY_URL COOLIFY_API_TOKEN COOLIFY_APP_UUID CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; do
-            if [ -z "${!v}" ]; then echo "::error::$v is not configured"; missing=1; fi
-          done
-          [ "$missing" -eq 0 ] || exit 1
-          echo "Deploying ${TAG} to ${COOLIFY_URL} (app ${COOLIFY_APP_UUID})"
-          # Response is JSON with deployment_uuid on success; -f fails the
-          # job on 4xx/5xx (401 = bad Coolify token, 403 = Access headers,
-          # 404 = wrong app uuid — see docs/DEPLOY.md §8 troubleshooting).
-          curl -fsS --max-time 30 --retry 2 --retry-delay 2 -X POST \
+          # --fail-with-body: print Coolify's JSON error on 4xx (the exact
+          # blind spot that hid the "uuid or tag, not both" message before).
+          curl -fsS --fail-with-body --max-time 30 --retry 2 -X PATCH \
             -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
             -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
             -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
-            "${COOLIFY_URL}/api/v1/deploy?uuid=${COOLIFY_APP_UUID}&tag=${TAG}"
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            --data "{\"git_branch\":\"${TAG}\"}" \
+            "${COOLIFY_URL}/api/v1/applications/${COOLIFY_APP_UUID}"
           echo
+          echo "App now tracks ${TAG}"
+
+      - name: Trigger the Coolify deploy
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # NOTE: no `tag=` query param — uuid-only. `tag` means a Coolify
+          # resource label and is mutually exclusive with uuid (400).
+          resp=$(curl -fsS --fail-with-body --max-time 30 --retry 2 -X POST \
+            -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            "${COOLIFY_URL}/api/v1/deploy?uuid=${COOLIFY_APP_UUID}")
+          echo "$resp"
+          echo
+          echo "Deploy of ${TAG} queued."
