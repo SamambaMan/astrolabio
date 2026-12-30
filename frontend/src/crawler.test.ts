@@ -90,6 +90,26 @@ describe('sitemap.xml (SPEC §7.13)', () => {
   });
 });
 
+describe('Google site verification (SPEC §7.13-5)', () => {
+  it('declares the google-site-verification meta tag in index.html', () => {
+    // The token proves site control to Google; it is public by design (both
+    // the file and meta methods publish a readable proof — §7.13-5). It
+    // grants Search Console dashboard access only, never site access.
+    const html = readFileSync(resolve(root, 'index.html'), 'utf8');
+    const match = /<meta\s+name="google-site-verification"\s+content="([^"]+)"/.exec(html);
+    expect(match, 'verification meta tag missing from index.html').toBeTruthy();
+    expect(match?.[1]).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+    // must be in <head>, not body
+    expect(html.indexOf('google-site-verification')).toBeLessThan(html.indexOf('<body'));
+  });
+
+  it('is documented as the Search Console verification method in SPEC §7.13-5', () => {
+    const spec = readFileSync(resolve(root, '..', 'docs', 'SPEC.md'), 'utf8');
+    expect(spec).toContain('HTML `<meta>` tag');
+    expect(spec).toContain('public by design');
+  });
+});
+
 describe('llms.txt (SPEC §7.12)', () => {
   it('follows the llmstxt.org shape: H1, blockquote summary, sections', () => {
     expect(llms.startsWith('# Astrolabio\n')).toBe(true);

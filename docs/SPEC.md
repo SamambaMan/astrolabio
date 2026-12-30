@@ -665,8 +665,11 @@ form chrome, not the pitch).
 4. **Charts stay non-crawlable** (§7.10 privacy design untouched) — this
    section makes the *pitch* indexable, never chart URLs.
 5. **Search Console = owner follow-up (instructions, not code):** create the
-   property, verify via HTML `<meta>` tag (owner provides the value → goes in
-   `index.html`, one line), submit the sitemap. Bing Webmaster optional.
+   property, verify via the **HTML `<meta>` tag** method (owner-provided token
+   in `index.html` `<head>`, 2026-12-30 — chosen over the file method; both
+   are public by design: the proof must be readable to count, and it grants
+   Search Console dashboard access only, never site or control-plane access);
+   then submit the sitemap. Bing Webmaster optional.
 6. **Tests:** plugin unit test (placeholder → injected, output contains the
    exact `en.json` strings), `index.html` carries the placeholder pre-build,
    footer pitch asserted rendered in both locales, `sitemap.xml` exists +
