@@ -613,7 +613,9 @@ explained:
    have no crawlable URLs (§7.10 fragments). Build-time Chromium (prerender)
    or a Node SSR runtime would double the runtime model for near-zero gain —
    the agent surface is the API + `llms.txt`. Revisit only with evidence of
-   crawlers failing on the shell.
+   crawlers failing on the shell. **(Amended same day by §7.13: meta tags
+   alone proved to be ~25 words — the pitch itself is now injected as static
+   HTML; prerender/SSR still rejected.)**
 5. **Serving & caching:** both files ride the existing `serve_spa`
    (`Cache-Control: no-cache`). Cloudflare's zone Browser Cache TTL (4 h)
    overrides origin headers — **after the first deploy: purge the CF cache and
@@ -623,6 +625,52 @@ explained:
    wildcard allow + zero Disallow, `Google-Extended` group present, no
    `Sitemap:` line while `public/sitemap.xml` is absent, llms.txt shape +
    absolute-https links only.
+
+### 7.13 Static landing copy — the page must contain words (DECIDED, 2026-12-30)
+
+**Problem (measured 2026-12-30):** the shipped HTML shell contains **0
+indexable words** in `<body>` (head metadata ≈ 25). All rich copy
+(`about.intro`, 88 constellation keys…) lives in the JS bundle and renders
+only behind a modal click. JS-SPA indexing is second-wave (Google renders JS
+but queues it days–weeks behind the HTML fetch; non-JS AI crawlers never see
+it). Owner decision, superseding the "do nothing" reading of §7.12-4: **the
+page needs its pitch in the HTML.** Amends §7.12 decision 4 — prerendering
+and SSR stay rejected; this is the cheap path that renders *content* instead
+of *form labels* (a prerender of the initial route would capture ~40 words of
+form chrome, not the pitch).
+
+**Decisions:**
+
+1. **Build-time injection, single source.** A committed Vite
+   `transformIndexHtml` plugin (dev + prod symmetric — §10.4) replaces an
+   `<!--seo-pitch-->` placeholder inside `#root` in `index.html` with static
+   HTML built from **`src/locales/en.json`** — the *same keys the UI renders*
+   (`about.title` as `<h1>`, `about.intro` as `<p>`), so injected copy and
+   rendered copy cannot drift apart: there is one source and tests compare
+   against it. English only (crawler metadata, §7.9 parity exemption).
+2. **The app keeps the copy after mount.** `createRoot().render()` wipes
+   `#root`'s children on mount — by design here: the static English block is
+   replaced by the localized render. The prose lives in the **existing footer
+   element** (`data-print="hide"`, print unaffected) as a paragraph via
+   `t('about.intro')` — already exists in **both** locales → **no new i18n
+   keys**. The header brand is already an `<h1>` (unchanged — preflight keeps
+   styling identical), so the post-mount DOM retains a heading. UX effect:
+   en users see no change; pt-BR users see English for the duration of the
+   first paint (accepted — same class of flash as any SSR/CSR boundary).
+3. **`sitemap.xml`:** `frontend/public/sitemap.xml`, one `<url><loc>` for the
+   single screen, **no `<lastmod>`** (no per-build churn for a URL that never
+   changes). `robots.txt` gains the matching `Sitemap:` line — and the
+   §7.12 test inverts: it now *requires* both (never reference a 404 was the
+   rule; the file now exists).
+4. **Charts stay non-crawlable** (§7.10 privacy design untouched) — this
+   section makes the *pitch* indexable, never chart URLs.
+5. **Search Console = owner follow-up (instructions, not code):** create the
+   property, verify via HTML `<meta>` tag (owner provides the value → goes in
+   `index.html`, one line), submit the sitemap. Bing Webmaster optional.
+6. **Tests:** plugin unit test (placeholder → injected, output contains the
+   exact `en.json` strings), `index.html` carries the placeholder pre-build,
+   footer pitch asserted rendered in both locales, `sitemap.xml` exists +
+   well-formed, `robots.txt` has the `Sitemap:` line pointing at it.
 
 ## 8. Non-Goals (v1)
 
@@ -933,3 +981,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.25** | 2026-12-30 | **§10.5 implemented — CI pipeline (`.github/workflows/ci.yml`)** (owner: "full test run for every main push"). Four jobs, no secrets: **backend** (ruff check/format, mypy, pytest — uv 0.12.10 pinned to the Dockerfile, sha256-pinned data fetch + cache), **oracle** (`pytest -m oracle` with `--group oracle`, the only place AGPL pyswisseph installs; `.se1` downloaded at test time), **frontend** (lint/typecheck/test/build/format:check + `gen:api` freshness gate), **image** (all three Dockerfile targets — prod first with the `check_agpl.py` containment probe, then dev, then test — buildx with GHA layer cache, so Dockerfile breaks surface on push, not at release; owner decision: "build our docker image"). Triggers: push to main + PRs to main; concurrency cancels stale runs; `permissions: contents: read`. §10.5 heading updated (repo has been under VC since 1.15). |
 | **1.26** | 2026-12-30 | **Screen footer gains a feedback line (§7.1 element 7, owner request):** humorous bug-report call-to-action linking to GitHub Issues (`github.com/SamambaMan/astrolabio/issues`, new tab, noopener). Owner-chosen copy in both locales — en: "Mercury retrograde is not an excuse…" / pt-BR: "Mercúrio retrógrado não é desculpa…" (new i18n keys, parity). Lives inside the existing `data-print="hide"` footer (print unaffected). §7 ASCII diagram reconciled (removed stale `tz` field, input order per §7.1). Frontend-only, contract unchanged. |
 | **1.27** | 2026-12-30 | **Crawler/agent access files (§7.12, owner request):** new `frontend/public/robots.txt` (wildcard Allow, zero Disallow, explicit AI-crawler groups incl. `Google-Extended` — incident: in-browser Gemini reported `URL_FETCH_STATUS_GOOGLE_EXTENDED_OPT_OUT`, root cause = Cloudflare AI-scraper blocking, allowed by owner in CF dashboard; origin robots.txt was never at fault) and `frontend/public/llms.txt` (llmstxt.org format pointing at `/openapi.json` + `/docs` + endpoints, English-only crawler metadata per §7.9 parity exemption). CORS stays off and prerendering/SSR rejected (both owner decisions). Post-deploy: CF cache purge + verify origin copy wins over the edge-served default robots.txt. Frontend-only, contract unchanged. |
+| **1.28** | 2026-12-30 | **Static landing copy (§7.13, owner decision — "the page needs rendering"):** measured HTML shell = **0 indexable words**; all rich copy sat behind a modal click in the JS bundle. New committed Vite `transformIndexHtml` plugin injects the pitch (`about.title` as h1 + `about.intro`) from `en.json` into `index.html` at build — single source, injected copy == rendered copy by construction, English-only (§7.9 exemption). App keeps the prose in the existing `data-print="hide"` footer (already in both locales → no new i18n keys; header brand was already `<h1>`, unchanged). Adds `public/sitemap.xml` (one loc, no lastmod) + `Sitemap:` line in robots.txt (§7.12 test inverts to require both). Prerender/SSR stay rejected (§7.12-4 amended). Charts remain non-crawlable (§7.10). Search Console verification = owner follow-up. Frontend-only, contract unchanged. |

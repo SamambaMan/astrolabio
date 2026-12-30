@@ -40,5 +40,6 @@ Allow: /
 User-agent: Bytespider
 Allow: /
 
-# No Sitemap line on purpose: sitemap.xml does not exist yet and a
-# robots.txt must never point crawlers at a 404 (SPEC §7.12).
+# sitemap.xml lists the single public screen (SPEC §7.13); no other
+# robots.txt rules change.
+Sitemap: https://astrolabio.samamba.dev/sitemap.xml

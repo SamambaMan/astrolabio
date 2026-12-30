@@ -546,6 +546,7 @@ export default function App() {
           </a>
           .
         </p>
+        <p className="mt-1">{t('about.intro')}</p>
       </footer>
 
       {/* Repeating provenance footer on every printed page (SPEC §7.8) */}

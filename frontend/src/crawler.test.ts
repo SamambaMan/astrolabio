@@ -48,15 +48,45 @@ describe('robots.txt (SPEC §7.12)', () => {
     }
   });
 
-  it('never points at a sitemap that does not exist', () => {
-    expect(robots).not.toMatch(/^Sitemap:/im);
-    expect(existsSync(resolve(root, 'public/sitemap.xml'))).toBe(false);
+  it('declares the sitemap that now exists (SPEC §7.13)', () => {
+    expect(robots).toMatch(/^Sitemap: https:\/\/astrolabio\.samamba\.dev\/sitemap\.xml$/m);
+    expect(existsSync(resolve(root, 'public/sitemap.xml'))).toBe(true);
   });
 
   it('uses only LF endings, ends with a newline, and stays tiny', () => {
     expect(robots).not.toMatch('\r');
     expect(robots.endsWith('\n')).toBe(true);
     expect(Buffer.byteLength(robots, 'utf8')).toBeLessThan(4 * 1024);
+  });
+});
+
+describe('sitemap.xml (SPEC §7.13)', () => {
+  const sitemapPath = resolve(root, 'public/sitemap.xml');
+  const sitemap = existsSync(sitemapPath) ? readFileSync(sitemapPath, 'utf8') : '';
+
+  it('exists, is well-formed XML, and lists only the single public screen', () => {
+    expect(existsSync(sitemapPath)).toBe(true);
+    const doc = new DOMParser().parseFromString(sitemap, 'application/xml');
+    expect(doc.getElementsByTagName('parsererror')).toHaveLength(0);
+    expect(doc.documentElement.tagName).toBe('urlset');
+    expect(doc.documentElement.namespaceURI).toBe('http://www.sitemaps.org/schemas/sitemap/0.9');
+    const urls = [...doc.getElementsByTagName('url')];
+    expect(urls).toHaveLength(1);
+    const locs = [...doc.getElementsByTagName('loc')];
+    expect(locs).toHaveLength(1);
+    expect(locs[0]?.textContent).toBe('https://astrolabio.samamba.dev/');
+  });
+
+  it('has no <lastmod> (no per-build churn for a URL that never changes)', () => {
+    expect(sitemap).not.toMatch(/<lastmod\b/i);
+    const doc = new DOMParser().parseFromString(sitemap, 'application/xml');
+    expect(doc.getElementsByTagName('lastmod')).toHaveLength(0);
+  });
+
+  it('uses only LF endings, ends with a newline, and stays tiny', () => {
+    expect(sitemap).not.toMatch('\r');
+    expect(sitemap.endsWith('\n')).toBe(true);
+    expect(Buffer.byteLength(sitemap, 'utf8')).toBeLessThan(2 * 1024);
   });
 });
 

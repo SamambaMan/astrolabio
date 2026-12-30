@@ -9,6 +9,8 @@ import { DEFAULT_BIRTH_FORM_VALUES } from './lib/formDefaults';
 import { browserTimeZone } from './lib/format';
 import { decodeShareHash, encodeShareToken } from './lib/share';
 import type { BirthFormValues } from './lib/validation';
+import en from './locales/en.json';
+import ptBR from './locales/pt-BR.json';
 import { installApiFetch, jsonReply, withoutChiron } from './test/fetchStub';
 import type { ApiFetchStub } from './test/fetchStub';
 
@@ -367,6 +369,8 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(footer).toHaveTextContent(
       'Mercury retrograde is not an excuse. Found a bug or have a suggestion? Open an issue.',
     );
+    // Post-mount persistence of the pitch (SPEC §7.13): rendered in both locales.
+    expect(footer).toHaveTextContent(en.about.intro);
     const openIssue = within(footer as HTMLElement).getByRole('link', { name: 'Open an issue' });
     expect(openIssue).toHaveAttribute('href', 'https://github.com/SamambaMan/astrolabio/issues');
     expect(openIssue).toHaveAttribute('target', '_blank');
@@ -379,6 +383,7 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(footer).toHaveTextContent(
       'Mercúrio retrógrado não é desculpa. Achou um bug ou tem uma sugestão? Abra uma issue.',
     );
+    expect(footer).toHaveTextContent(ptBR.about.intro);
     const abrirIssue = within(footer as HTMLElement).getByRole('link', { name: 'Abra uma issue' });
     expect(abrirIssue).toHaveAttribute('href', 'https://github.com/SamambaMan/astrolabio/issues');
     expect(abrirIssue).toHaveAttribute('target', '_blank');
