@@ -1,0 +1,27 @@
+# Astrolabio
+
+> Astronomically accurate natal charts over the 13 real IAU constellation
+> boundaries — 13 unequal, year-shifting sectors including Ophiuchus — using
+> JPL DE440 ephemeris with arcsecond-grade positions. Every number ships with
+> its provenance.
+
+Astrolabio is a single-screen web app with a public JSON API. It rejects the
+12 equal 30° zodiac slices of mainstream astrology software and computes real
+constellation sectors instead. Bilingual UI (English / Português). The API is
+stateless, requires no authentication, and derives the birth time zone from
+the coordinates server-side.
+
+## API
+
+- [OpenAPI specification](https://astrolabio.samamba.dev/openapi.json): full machine-readable contract (JSON)
+- [Interactive API docs](https://astrolabio.samamba.dev/docs): Swagger UI with try-it-out
+- [Compute a natal chart](https://astrolabio.samamba.dev/docs): `POST /api/chart` — birth date/time + latitude/longitude (+ optional house system) → 12 bodies, 13 constellation sectors, house cusps, aspects, provenance
+- [Supported capabilities](https://astrolabio.samamba.dev/api/capabilities): `GET /api/capabilities` — ephemeris span (1550–2649), house systems, aspect orbs
+- [Constellation ingresses](https://astrolabio.samamba.dev/docs): `GET /api/ingress?year=YYYY` — ingress instants and durations for all 13 sectors in any supported year
+- [Geocoding](https://astrolabio.samamba.dev/docs): `GET /api/geocode?address=...` — address → coordinates (optional; manual lat/lon accepted)
+
+## Optional sections
+
+- [Source code](https://github.com/SamambaMan/astrolabio): repository, tests, and CI gates
+- [Specification](https://github.com/SamambaMan/astrolabio/blob/main/docs/SPEC.md): accuracy doctrine, algorithms, decision log
+- [Bug reports](https://github.com/SamambaMan/astrolabio/issues): open an issue

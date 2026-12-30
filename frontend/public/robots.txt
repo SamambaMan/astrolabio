@@ -1,0 +1,44 @@
+# Astrolabio — https://astrolabio.samamba.dev
+# The sky never lies, and neither do we: everything here is open.
+# Search engines and AI agents are welcome (SPEC §7.12).
+
+User-agent: *
+Allow: /
+
+# Explicit groups for the major AI crawlers — some tools only read
+# their own token, and Google-Extended is the Gemini/Vertex fetch token.
+User-agent: Google-Extended
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
+User-agent: Bytespider
+Allow: /
+
+# No Sitemap line on purpose: sitemap.xml does not exist yet and a
+# robots.txt must never point crawlers at a 404 (SPEC §7.12).

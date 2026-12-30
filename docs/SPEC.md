@@ -572,6 +572,58 @@ zoom/pan, light theme remain non-goals.
 
 ---
 
+### 7.12 Crawler & agent access — robots.txt + llms.txt (owner request, 2026-12-30)
+
+**Goal (owner):** search engines **and** AI agents must be able to reach the
+site and the API. Diagnosis (live probes, 2026-12-30): **nothing is blocked at
+origin or edge** for any tested crawler UA (Googlebot, bingbot, GPTBot,
+ClaudeBot, PerplexityBot, CCBot, Bytespider, Applebot… all 200 on `/` and on
+the API, incl. `POST /api/chart`). Two real gaps found, one incident
+explained:
+
+- **`/robots.txt` was not ours** — served by the Cloudflare edge
+  (content-signals boilerplate, *zero directives*, absent from repo/image/git
+  history; origin 404s every other missing `.txt`). Harmless (no directives =
+  nothing disallowed) but uncontrolled and directive-less.
+- **No `llms.txt`** — no machine-readable "here is my API" surface for LLM
+  agents.
+- **Incident:** in-browser Gemini fetch reported
+  `URL_FETCH_STATUS_GOOGLE_EXTENDED_OPT_OUT`; root cause was Cloudflare's
+  AI-scraper blocking, **allowed by the owner in the CF dashboard** (2026-12-30).
+  Origin robots.txt was never the cause.
+
+**Decisions:**
+
+1. **`frontend/public/robots.txt`** (ships to dist root via Vite): wildcard
+   `User-agent: *` + `Allow: /`, **zero `Disallow`**, explicit `Allow` groups
+   for the major AI crawler tokens — including **`Google-Extended`** (the
+   Gemini/Vertex grounding fetch token from the incident) — so the intent is
+   durable at origin regardless of edge defaults. **No `Sitemap:` line until
+   `sitemap.xml` exists** (never reference a 404).
+2. **`frontend/public/llms.txt`** — [llmstxt.org](https://llmstxt.org)
+   format (H1 + blockquote summary + sections): points agents at
+   `/openapi.json`, `/docs`, and each endpoint with example calls. **English
+   only** — crawler metadata, same parity exemption as §7.9.
+3. **CORS stays off (owner decision, 2026-12-30):** no
+   `Access-Control-Allow-Origin`. Browser-context agents remain unable to call
+   the API cross-origin; server-side agents (the normal case) are unaffected.
+   Revisit only on owner request.
+4. **Prerendering/SSR rejected for v1:** the indexable content is the landing
+   copy (already in `index.html` meta); charts are user-input-dependent and
+   have no crawlable URLs (§7.10 fragments). Build-time Chromium (prerender)
+   or a Node SSR runtime would double the runtime model for near-zero gain —
+   the agent surface is the API + `llms.txt`. Revisit only with evidence of
+   crawlers failing on the shell.
+5. **Serving & caching:** both files ride the existing `serve_spa`
+   (`Cache-Control: no-cache`). Cloudflare's zone Browser Cache TTL (4 h)
+   overrides origin headers — **after the first deploy: purge the CF cache and
+   verify origin's copy wins over the edge default** (the open question the
+   diagnosis could not answer from outside).
+6. **Tests:** `frontend/src/crawler.test.ts` — files exist at `public/`,
+   wildcard allow + zero Disallow, `Google-Extended` group present, no
+   `Sitemap:` line while `public/sitemap.xml` is absent, llms.txt shape +
+   absolute-https links only.
+
 ## 8. Non-Goals (v1)
 
 - Transits, secondary progressions, solar arcs (v2 candidate).
@@ -880,3 +932,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.24** | 2026-12-29 | **Q12 v3 (owner): timezone block removed from the form entirely — zone derived at chart time.** Supersedes the 1.23 badge design: no IANA input, no offset input, no mode selector, ever; zone visible only in Provenance. Contract 0.4.0 → **0.5.0**: `birth.tz`/`utc_offset_seconds` optional-but-mutually-exclusive, neither → backend derives from lat/lon (tzfpy resolver), resolver miss → 400 **`timezone_unresolved`** (en + pt-BR, never silent UTC). Geocode `time_zone` field stays, frontend stops reading it. Share codec untouched (payload v1 tz travels in hidden state). §7.1 input order amended: **lat/lon directly below address search**. §7.11 rewritten v3, Q12 row updated. |
 | **1.25** | 2026-12-30 | **§10.5 implemented — CI pipeline (`.github/workflows/ci.yml`)** (owner: "full test run for every main push"). Four jobs, no secrets: **backend** (ruff check/format, mypy, pytest — uv 0.12.10 pinned to the Dockerfile, sha256-pinned data fetch + cache), **oracle** (`pytest -m oracle` with `--group oracle`, the only place AGPL pyswisseph installs; `.se1` downloaded at test time), **frontend** (lint/typecheck/test/build/format:check + `gen:api` freshness gate), **image** (all three Dockerfile targets — prod first with the `check_agpl.py` containment probe, then dev, then test — buildx with GHA layer cache, so Dockerfile breaks surface on push, not at release; owner decision: "build our docker image"). Triggers: push to main + PRs to main; concurrency cancels stale runs; `permissions: contents: read`. §10.5 heading updated (repo has been under VC since 1.15). |
 | **1.26** | 2026-12-30 | **Screen footer gains a feedback line (§7.1 element 7, owner request):** humorous bug-report call-to-action linking to GitHub Issues (`github.com/SamambaMan/astrolabio/issues`, new tab, noopener). Owner-chosen copy in both locales — en: "Mercury retrograde is not an excuse…" / pt-BR: "Mercúrio retrógrado não é desculpa…" (new i18n keys, parity). Lives inside the existing `data-print="hide"` footer (print unaffected). §7 ASCII diagram reconciled (removed stale `tz` field, input order per §7.1). Frontend-only, contract unchanged. |
+| **1.27** | 2026-12-30 | **Crawler/agent access files (§7.12, owner request):** new `frontend/public/robots.txt` (wildcard Allow, zero Disallow, explicit AI-crawler groups incl. `Google-Extended` — incident: in-browser Gemini reported `URL_FETCH_STATUS_GOOGLE_EXTENDED_OPT_OUT`, root cause = Cloudflare AI-scraper blocking, allowed by owner in CF dashboard; origin robots.txt was never at fault) and `frontend/public/llms.txt` (llmstxt.org format pointing at `/openapi.json` + `/docs` + endpoints, English-only crawler metadata per §7.9 parity exemption). CORS stays off and prerendering/SSR rejected (both owner decisions). Post-deploy: CF cache purge + verify origin copy wins over the edge-served default robots.txt. Frontend-only, contract unchanged. |
