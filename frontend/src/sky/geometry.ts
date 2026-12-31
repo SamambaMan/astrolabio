@@ -15,8 +15,10 @@
  *     a 64-unit axis/footnote band below → viewBox 0 0 1400 864.
  *
  * Territory bands are read from the chart's real `constellation_sectors`
- * (13 unequal, year-specific sectors) — never 30° signs. Off-plane labels are
- * the mockup's three dim labels (stars + name only; no figure lines, §7.14-2).
+ * (13 unequal, year-specific sectors) — never 30° signs. On-plane stick
+ * figures come from our own name-keyed rendition (`zodiacLines.ts`); off-plane
+ * labels are the mockup's three dim labels (stars + name only, no figure
+ * lines, §7.14-2).
  */
 import type { ConstellationSector, EclipticConstellation, StarPosition } from '../api/types';
 import { normalizeLongitude, resolveSectors } from '../wheel/geometry';
@@ -35,6 +37,16 @@ export const SKY_LATITUDE_TICKS = [30, 0, -30] as const;
 
 /** Longitude tick spacing (mockup: every 30°). */
 export const SKY_LONGITUDE_TICK_STEP = 30;
+
+/**
+ * Pointer travel (px) at or above which releasing is treated as a pan, not a
+ * tap — clicks are suppressed only above this threshold (SPEC §7.14-12: 10px,
+ * well below any real drag and above phone tap jitter).
+ */
+export const DRAG_SUPPRESS_THRESHOLD_PX = 10;
+
+/** Invisible tap-target radius for every body disc (SPEC §7.14-12). */
+export const BODY_HIT_RADIUS = 16;
 
 // ---------------------------------------------------------------------------
 // Pan / projection
@@ -218,7 +230,7 @@ export function buildLongitudeTicks(
 }
 
 // ---------------------------------------------------------------------------
-// Off-plane labels (stars + dim name only — no figure lines, SPEC §7.14-2)
+// Off-plane labels (stars + dim name only — no off-plane figure lines, SPEC §7.14-2)
 // ---------------------------------------------------------------------------
 
 export type OffPlaneConstellation = 'orion' | 'canis_minor' | 'hydra';

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   KeyboardEvent,
   MouseEvent as ReactMouseEvent,
@@ -31,6 +31,8 @@ import {
   bodyGlowRadius,
 } from '../sky/bodyStyle';
 import {
+  BODY_HIT_RADIUS,
+  DRAG_SUPPRESS_THRESHOLD_PX,
   SKY_HEIGHT,
   SKY_LATITUDE_TICKS,
   SKY_VIEWBOX_HEIGHT,
@@ -49,6 +51,13 @@ import {
   starGlowRadius,
   starRadius,
 } from '../sky/geometry';
+import {
+  FIGURE_HIT_STROKE_WIDTH,
+  FIGURE_LINE_COLOR,
+  FIGURE_LINE_WIDTH,
+  resolveZodiacFigures,
+  warnUnresolvedFigures,
+} from '../sky/zodiacLines';
 import { resolveSectors } from '../wheel/geometry';
 
 const EMPTY_SECTORS: readonly ConstellationSector[] = [];
@@ -92,9 +101,15 @@ function isActivationKey(event: KeyboardEvent): boolean {
  * X = ecliptic longitude λ (0–360°, horizontal drag-pan with wrap), Y =
  * ecliptic latitude β (±40°, clipped). The dashed gold centerline IS the
  * solar system's plane. Gold territory bands come from the chart's real
- * `constellation_sectors` (13, unequal); off-plane regions show stars + a dim
- * name only (no figure lines, §7.14-2). Star positions/sizes/glow and body
- * tints/albedo-glow follow docs/design/sky-strip-mockup.html exactly.
+ * `constellation_sectors` (13, unequal); on-plane zodiac stick figures are our
+ * own name-keyed rendition (`sky/zodiacLines.ts`, §7.14-2 amended); off-plane
+ * regions show stars + a dim name only (no figure lines, §7.14-2). Star
+ * positions/sizes/glow and body tints/albedo-glow follow
+ * docs/design/sky-strip-mockup.html exactly.
+ *
+ * Touch: bodies carry an invisible r16 hit circle and a release only counts as
+ * a pan at ≥10px pointer travel (§7.14-12), so phone tap jitter cannot swallow
+ * body clicks. Figures carry a wide transparent hit stroke for the same reason.
  *
  * Static snapshot: no animation, no timers, no requestAnimationFrame loops.
  * Manual pointer-drag pan only (touch included). Hover is a local tooltip
@@ -135,6 +150,13 @@ export function SkyStrip({
       ),
     [bodies, pan],
   );
+  const figureResolution = useMemo(() => resolveZodiacFigures(stars), [stars]);
+  const figures = figureResolution.figures;
+
+  useEffect(() => {
+    if (!chart || stars.length === 0) return;
+    warnUnresolvedFigures(figureResolution.unresolved, import.meta.env.DEV);
+  }, [chart, stars.length, figureResolution.unresolved]);
 
   const labelForConstellation = (name: string): string =>
     t(`constellations.${name}`, { defaultValue: name });
@@ -185,7 +207,7 @@ export function SkyStrip({
   const endDrag = (event: ReactPointerEvent<SVGSVGElement>): void => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    if (drag.movedPixels >= 4) suppressClickRef.current = true;
+    if (drag.movedPixels >= DRAG_SUPPRESS_THRESHOLD_PX) suppressClickRef.current = true;
     dragRef.current = null;
     setDragging(false);
     try {
@@ -515,6 +537,73 @@ export function SkyStrip({
               {t('sky.eclipticLabel')}
             </text>
 
+            {/* Zodiac stick figures — our own name-keyed rendition, above bands,
+                below bodies; off-plane figures stay excluded (SPEC §7.14-2) */}
+            <g data-testid="sky-figures">
+              {figures
+                .filter((figure) => figure.segments.length > 0)
+                .map((figure) => {
+                  const selected = selectedConstellation === figure.constellation;
+                  const name = labelForConstellation(figure.constellation);
+                  return (
+                    <g
+                      key={figure.constellation}
+                      data-testid={`sky-figure-${figure.constellation}`}
+                      data-selected={selected ? 'true' : 'false'}
+                      data-selectable="true"
+                      tabIndex={0}
+                      role="button"
+                      aria-pressed={selected}
+                      aria-label={name}
+                      className="wheel-focusable cursor-pointer"
+                      onMouseEnter={() => enterConstellation(figure.constellation)}
+                      onMouseLeave={() => leaveConstellation(figure.constellation)}
+                      onFocus={() => enterConstellation(figure.constellation)}
+                      onBlur={() => leaveConstellation(figure.constellation)}
+                      onClick={() => onConstellationSelect(figure.constellation)}
+                      onKeyDown={(event) => {
+                        if (isActivationKey(event)) {
+                          event.preventDefault();
+                          onConstellationSelect(figure.constellation);
+                        }
+                      }}
+                    >
+                      {figure.segments.map((segment, index) => {
+                        const x1 = projectX(segment.from.longitude, pan);
+                        const y1 = projectY(segment.from.latitude);
+                        const x2 = projectX(segment.to.longitude, pan);
+                        const y2 = projectY(segment.to.latitude);
+                        return (
+                          <g key={`${segment.from.catalog_id}-${segment.to.catalog_id}-${index}`}>
+                            <line
+                              x1={x1}
+                              y1={y1}
+                              x2={x2}
+                              y2={y2}
+                              stroke={FIGURE_LINE_COLOR}
+                              strokeWidth={FIGURE_LINE_WIDTH}
+                              strokeLinecap="round"
+                              strokeOpacity={selected ? 1 : 0.85}
+                            />
+                            <line
+                              aria-hidden="true"
+                              data-hit="true"
+                              x1={x1}
+                              y1={y1}
+                              x2={x2}
+                              y2={y2}
+                              stroke="transparent"
+                              strokeWidth={FIGURE_HIT_STROKE_WIDTH}
+                              strokeLinecap="round"
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+            </g>
+
             {/* Stars — radius by magnitude, halved glow formula (mockup-final) */}
             <g data-testid="sky-stars">
               {visibleStars.map((star) => {
@@ -592,6 +681,14 @@ export function SkyStrip({
                       }
                     }}
                   >
+                    {/* Invisible tap target (r16) — first child, Sun and planets both (SPEC §7.14-12) */}
+                    <circle
+                      data-testid={`sky-body-hit-${body.name}`}
+                      cx={x}
+                      cy={y}
+                      r={BODY_HIT_RADIUS}
+                      fill="transparent"
+                    />
                     {selected && (
                       <circle
                         data-print="hide"

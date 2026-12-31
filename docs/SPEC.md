@@ -694,14 +694,18 @@ tints + albedo glow, Moon detached).
    ecliptic latitude ±40°, **the dashed gold centerline IS the plane**.
    Static snapshot of the birth instant — **no automatic motion, ever**
    (owner: no star movement, no play button).
-2. **Variant B — IAU boundary territories (owner, over stick figures):** the
-   official 1930 boundaries as gold bands tiling the ecliptic (ARIES…
-   VIRGO with dashed dividers); off-plane regions (Orion, Canis Minor,
-   Hydra) shown as **stars + dim name label only — no figure lines**
-   (the plane doesn't visit them). Stick figures **rejected** in all
-   positions: folklore renditions, no IAU definition, license hunt for
-   zero teaching gain (mockup's dim lines were illustrative; owner
-   approved B for its territories, not its lines).
+2. **Variant B territories + hand-authored zodiac stick lines
+   (amended 2026-12-31, owner post-v2.0):** the official 1930
+   boundaries as gold bands tiling the ecliptic (ARIES… VIRGO with
+   dashed dividers), **plus figure lines for the 13 signs** — owner:
+   *"there are no lines for the signs constellations as we have seen in
+   the mockup."* Lines = **our own rendition**, committed as
+   `src/sky/zodiacLines.ts` (name-keyed segments resolved against the
+   vendored BSC — no third-party figure dataset, no license hunt;
+   missing names drop their segment, reported, never guessed).
+   Lines are `data-selectable` — clicking a line selects its
+   constellation (3-way sync). **Off-plane figures stay excluded**
+   (stars + dim label only — no folklore lines outside the gold).
 3. **Bodies:** plotted from the **existing chart response** (λ/β of date —
    no new ephemeris work). Style: tinted disc + thin glow. **Hue = curated
    apparent-color constants** (Mercury `#9ca3af`, Venus `#fff4d6`, Mars
@@ -743,6 +747,12 @@ tints + albedo glow, Moon detached).
     backend-served data.
 11. **i18n:** all new UI strings (labels, tooltips, footnote) — en +
     pt-BR parity tests apply.
+
+12. **Phone selection fix (post-v2.0, owner report "cannot select the
+    sun or the planets"):** tap-jitter ≥4px was read as a drag → click
+    suppressed → tiny body discs (r7) unselectable while huge bands
+    survived. Fix: invisible hit circles (r≈16) on every body + drag
+    suppress threshold 4px → **10px** (still far below any real pan).
 
 ## 8. Non-Goals (v1)
 
@@ -1056,3 +1066,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.27** | 2026-12-30 | **Crawler/agent access files (§7.12, owner request):** new `frontend/public/robots.txt` (wildcard Allow, zero Disallow, explicit AI-crawler groups incl. `Google-Extended` — incident: in-browser Gemini reported `URL_FETCH_STATUS_GOOGLE_EXTENDED_OPT_OUT`, root cause = Cloudflare AI-scraper blocking, allowed by owner in CF dashboard; origin robots.txt was never at fault) and `frontend/public/llms.txt` (llmstxt.org format pointing at `/openapi.json` + `/docs` + endpoints, English-only crawler metadata per §7.9 parity exemption). CORS stays off and prerendering/SSR rejected (both owner decisions). Post-deploy: CF cache purge + verify origin copy wins over the edge-served default robots.txt. Frontend-only, contract unchanged. |
 | **1.28** | 2026-12-30 | **Static landing copy (§7.13, owner decision — "the page needs rendering"):** measured HTML shell = **0 indexable words**; all rich copy sat behind a modal click in the JS bundle. New committed Vite `transformIndexHtml` plugin injects the pitch (`about.title` as h1 + `about.intro`) from `en.json` into `index.html` at build — single source, injected copy == rendered copy by construction, English-only (§7.9 exemption). App keeps the prose in the existing `data-print="hide"` footer (already in both locales → no new i18n keys; header brand was already `<h1>`, unchanged). Adds `public/sitemap.xml` (one loc, no lastmod) + `Sitemap:` line in robots.txt (§7.12 test inverts to require both). Prerender/SSR stay rejected (§7.12-4 amended). Charts remain non-crawlable (§7.10). Search Console verification = owner follow-up. Frontend-only, contract unchanged. |
 | **1.29** | 2026-12-31 | **Sky strip (§7.14, Q13, owner):** new middle-section view — ecliptic-longitude strip (lambda wrap, beta ±40°) with the plane as centerline, IAU boundary territories (gold 13 + dim off-plane figures), bodies from existing chart data (tinted discs, albedo glow, Moon fixed 16px), new vendored **Yale BSC mag ≤5** star catalog (§5, chiron.csv playbook: fetch script + SHA256SUMS + LICENSE), epoch-rotated via §3.3 machinery. **3-way selection sync** (wheel ↔ sky ↔ table; click persistent, hover local-only). Layout: three sections (form+wheel / sky / tabs). Manual drag-pan only, static snapshot, Moon geocentric footnote, `data-print="hide"`. Style source: committed `docs/design/sky-strip-mockup.html` (owner-reviewed iterations: star glow halved, planet tints + albedo glow, Moon detached). Contract change (architect) + new i18n keys. |
+| **1.30** | 2026-12-31 | **Sky strip v2.1 fixes (§7.14 amendments, owner live feedback):** (a) **zodiac stick lines in** — §7.14-2 amended: 13 signs get figure lines, our own name-keyed rendition in `src/sky/zodiacLines.ts` resolved against the vendored BSC (no third-party dataset; missing names drop segments; lines clickable → constellation selection); off-plane lines stay excluded. (b) **phone selection fix** (§7.14-12): invisible r16 hit circles on bodies + drag-suppress threshold 4→10px — tap jitter was swallowing planet/Sun clicks (bands survived by size). Frontend-only, contract unchanged. |

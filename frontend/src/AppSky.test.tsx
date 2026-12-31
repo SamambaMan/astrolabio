@@ -100,6 +100,13 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     fireEvent.click(skyGemini);
     expect(skyGemini).toHaveAttribute('data-selected', 'false');
     expect(screen.getByTestId('wheel-sector-gemini')).toHaveAttribute('data-selected', 'false');
+
+    // Clicking a zodiac figure line selects the same constellation across sky band + wheel.
+    const skyFigureAries = screen.getByTestId('sky-figure-aries');
+    fireEvent.click(skyFigureAries);
+    expect(skyFigureAries).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('sky-band-aries')).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('wheel-sector-aries')).toHaveAttribute('data-selected', 'true');
   });
 
   it('keeps sky hover local (tooltip only, never selection/cross-view) and clears on Esc/outside click', async () => {

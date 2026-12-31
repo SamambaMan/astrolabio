@@ -1,10 +1,25 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChartResponse } from '../api/types';
 import { MOCK_DEFAULT_BIRTH, mockChart } from '../api/mocks';
+import { BODY_HIT_RADIUS, DRAG_SUPPRESS_THRESHOLD_PX } from '../sky/geometry';
+import { FIGURE_HIT_STROKE_WIDTH, FIGURE_LINE_COLOR, FIGURE_LINE_WIDTH } from '../sky/zodiacLines';
 import { SkyStrip } from './SkyStrip';
 
 const chart = mockChart({ birth: MOCK_DEFAULT_BIRTH });
+
+let warnCalls: unknown[][] = [];
+
+beforeEach(() => {
+  warnCalls = [];
+  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+    warnCalls.push(args);
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function renderStrip(overrides: Partial<Parameters<typeof SkyStrip>[0]> = {}) {
   const handlers = {
@@ -56,7 +71,10 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(screen.getByTestId('sky-offplane-orion')).toHaveTextContent('ORION');
     expect(screen.getByTestId('sky-offplane-canis_minor')).toHaveTextContent('CANIS MINOR');
     expect(screen.queryByTestId('sky-offplane-hydra')).not.toBeInTheDocument();
-    expect(document.querySelector('[data-testid="sky-figures"]')).toBeNull();
+    expect(screen.queryByTestId('sky-figure-orion')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sky-figure-hydra')).not.toBeInTheDocument();
+    // On-plane zodiac figures render (SPEC §7.14-2 amended).
+    expect(screen.getByTestId('sky-figures')).toBeInTheDocument();
 
     // Axis labels.
     const longitudeAxis = screen.getByTestId('sky-axis-longitude');
@@ -149,15 +167,17 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
 
     const moon = screen.getByTestId('sky-body-moon');
     expect(moon).toHaveAttribute('data-glow', '16.00');
-    expect(moon.querySelector('circle')?.getAttribute('fill')).toBe('url(#sky-halo-moon)');
+    // First circle is the invisible r16 tap target; the glow follows it.
+    const moonCircles = Array.from(moon.querySelectorAll('circle'));
+    expect(moonCircles[1]?.getAttribute('fill')).toBe('url(#sky-halo-moon)');
     expect(within(moon).getByText('Moon')).toHaveAttribute('fill', '#e2e8f0');
 
     const sun = screen.getByTestId('sky-body-sun');
     expect(sun).toHaveAttribute('data-glow', '34.00');
-    const sunCircles = sun.querySelectorAll('circle');
-    expect(sunCircles[0]?.getAttribute('fill')).toBe('url(#sky-sun-glow)');
-    expect(sunCircles[0]?.getAttribute('r')).toBe('34');
-    expect(sunCircles[1]?.getAttribute('r')).toBe('11');
+    const sunCircles = Array.from(sun.querySelectorAll('circle'));
+    expect(sunCircles[1]?.getAttribute('fill')).toBe('url(#sky-sun-glow)');
+    expect(sunCircles[1]?.getAttribute('r')).toBe('34');
+    expect(sunCircles[2]?.getAttribute('r')).toBe('11');
     expect(within(sun).getByText('Sun')).toHaveAttribute('fill', '#e8b84b');
   });
 
@@ -222,6 +242,146 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(screen.getByTestId('sky-band-aries')).toBeInTheDocument();
     expect(screen.getByTestId('sky-body-chiron')).toBeInTheDocument();
     expect(screen.getByTestId('sky-moon-footnote')).toBeInTheDocument();
+  });
+
+  it('gives every body an invisible r16 hit circle as its first child (Sun and planets)', () => {
+    const sunMoonChart: ChartResponse = {
+      ...chart,
+      bodies: chart.bodies.map((body) =>
+        body.name === 'sun'
+          ? { ...body, longitude: 60, latitude: 0 }
+          : body.name === 'moon'
+            ? { ...body, longitude: 50, latitude: 4.9 }
+            : body,
+      ),
+    };
+    const { onBodySelect } = renderStrip({ chart: sunMoonChart });
+
+    expect(BODY_HIT_RADIUS).toBe(16);
+    for (const name of ['sun', 'moon', 'chiron', 'uranus', 'neptune']) {
+      const body = screen.getByTestId(`sky-body-${name}`);
+      const hit = screen.getByTestId(`sky-body-hit-${name}`);
+      expect(body.firstElementChild).toBe(hit);
+      expect(hit).toHaveAttribute('r', '16');
+      expect(hit).toHaveAttribute('fill', 'transparent');
+      expect(hit.getAttribute('pointer-events')).not.toBe('none');
+    }
+    // Hit circles never add a selection surface of their own — clicks bubble to the group.
+    fireEvent.click(screen.getByTestId('sky-body-hit-chiron'));
+    expect(onBodySelect).toHaveBeenCalledWith('chiron');
+  });
+
+  it('draws on-plane zodiac stick figures from named stars (variant-A cyan style), clickable and tappable', () => {
+    const { onConstellationSelect } = renderStrip();
+
+    // Fixture stars resolve Aries, Gemini, Leo and Scorpius; figures without
+    // fixture stars are absent rather than guessed.
+    for (const key of ['aries', 'gemini', 'leo', 'scorpius']) {
+      expect(screen.getByTestId(`sky-figure-${key}`)).toBeInTheDocument();
+    }
+    expect(screen.queryByTestId('sky-figure-taurus')).not.toBeInTheDocument();
+
+    const aries = screen.getByTestId('sky-figure-aries');
+    expect(aries).toHaveAttribute('data-selectable', 'true');
+    expect(aries).toHaveAttribute('aria-label', 'Aries');
+    const lines = Array.from(aries.querySelectorAll('line'));
+    expect(lines).toHaveLength(4); // 2 segments × (visible line + hit line)
+    const visible = lines.filter((line) => line.getAttribute('data-hit') !== 'true');
+    const hits = lines.filter((line) => line.getAttribute('data-hit') === 'true');
+    expect(visible).toHaveLength(2);
+    expect(hits).toHaveLength(2);
+    for (const line of visible) {
+      expect(line).toHaveAttribute('stroke', FIGURE_LINE_COLOR);
+      expect(line).toHaveAttribute('stroke-width', String(FIGURE_LINE_WIDTH));
+      expect(line).toHaveAttribute('stroke-linecap', 'round');
+    }
+    for (const line of hits) {
+      expect(line).toHaveAttribute('stroke', 'transparent');
+      expect(line).toHaveAttribute('stroke-width', String(FIGURE_HIT_STROKE_WIDTH));
+    }
+    // First Aries segment: Mesarthim (λ 29.8, β 7.8) → Sharatan (BSC spelling of Sheratan; λ 31.6, β 8.5).
+    expect(Number(visible[0]?.getAttribute('x1'))).toBeCloseTo(298, 5);
+    expect(Number(visible[0]?.getAttribute('y1'))).toBeCloseTo(322, 5);
+    expect(Number(visible[0]?.getAttribute('x2'))).toBeCloseTo(316, 5);
+    expect(Number(visible[0]?.getAttribute('y2'))).toBeCloseTo(315, 5);
+
+    // Figure lines join the shared constellation selection (click + keyboard).
+    fireEvent.click(aries);
+    expect(onConstellationSelect).toHaveBeenCalledWith('aries');
+    fireEvent.keyDown(aries, { key: 'Enter' });
+    expect(onConstellationSelect).toHaveBeenCalledTimes(2);
+    expect(onConstellationSelect).toHaveBeenLastCalledWith('aries');
+
+    // Hover gives the local constellation tooltip preview.
+    fireEvent.mouseEnter(aries);
+    expect(screen.getByTestId('sky-tooltip-constellation')).toHaveTextContent('Aries');
+    fireEvent.mouseLeave(aries);
+  });
+
+  it('lays out figures above gold bands and below bodies', () => {
+    renderStrip();
+    const bands = screen.getByTestId('sky-bands');
+    const figures = screen.getByTestId('sky-figures');
+    const bodies = screen.getByTestId('sky-bodies');
+    expect(bands.compareDocumentPosition(figures) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(figures.compareDocumentPosition(bodies) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('drops segments with unresolved star names without throwing and warns in dev', () => {
+    const stars = chart.sky?.stars ?? [];
+    const withoutSheratan: ChartResponse = {
+      ...chart,
+      sky: {
+        ...(chart.sky as NonNullable<ChartResponse['sky']>),
+        stars: stars.filter((star) => star.name !== 'Sharatan'),
+      },
+    };
+    expect(() => renderStrip({ chart: withoutSheratan })).not.toThrow();
+    // All Aries segments involved Sheratan → the Aries figure has no lines and no group.
+    expect(screen.queryByTestId('sky-figure-aries')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sky-figure-gemini')).toBeInTheDocument();
+    expect(screen.getByTestId('sky-figure-leo')).toBeInTheDocument();
+    const warning = warnCalls
+      .map((args) => String(args[0]))
+      .find((message) => message.includes('Sheratan') && message.includes('aries'));
+    expect(warning).toBeTruthy();
+  });
+
+  it('keeps taps clickable below the 10px drag threshold and suppresses clicks at/above it', () => {
+    const { onBodySelect, onConstellationSelect } = renderStrip();
+    const svg = screen.getByTestId('sky-strip');
+    expect(DRAG_SUPPRESS_THRESHOLD_PX).toBe(10);
+
+    // 9px of pointer travel (old threshold swallowed ≥4px): still a tap, pan still moves.
+    fireEvent.pointerDown(svg, { pointerId: 1, button: 0, clientX: 200 });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 191 });
+    fireEvent.pointerUp(svg, { pointerId: 1, clientX: 191 });
+    expect(svg).toHaveAttribute('data-pan', '0.90');
+    fireEvent.click(screen.getByTestId('sky-body-chiron'));
+    expect(onBodySelect).toHaveBeenCalledWith('chiron');
+    fireEvent.click(screen.getByTestId('sky-band-aries'));
+    expect(onConstellationSelect).toHaveBeenCalledWith('aries');
+
+    // Exactly 10px: treated as a pan and the follow-up click is suppressed for both bodies and bands.
+    fireEvent.pointerDown(svg, { pointerId: 2, button: 0, clientX: 200 });
+    fireEvent.pointerMove(svg, { pointerId: 2, clientX: 190 });
+    fireEvent.pointerUp(svg, { pointerId: 2, clientX: 190 });
+    expect(svg).toHaveAttribute('data-pan', '1.90');
+    const bodyCalls = onBodySelect.mock.calls.length;
+    fireEvent.click(screen.getByTestId('sky-body-chiron'));
+    expect(onBodySelect).toHaveBeenCalledTimes(bodyCalls);
+
+    // The next independent tap works again.
+    fireEvent.pointerDown(svg, { pointerId: 3, button: 0, clientX: 200 });
+    fireEvent.pointerUp(svg, { pointerId: 3, clientX: 200 });
+    fireEvent.click(screen.getByTestId('sky-body-chiron'));
+    expect(onBodySelect).toHaveBeenCalledTimes(bodyCalls + 1);
+  });
+
+  it('reflects selected constellation props on figure lines', () => {
+    renderStrip({ selectedConstellation: 'gemini' });
+    expect(screen.getByTestId('sky-figure-gemini')).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('sky-figure-aries')).toHaveAttribute('data-selected', 'false');
   });
 
   it('renders the placeholder section before a chart exists', () => {

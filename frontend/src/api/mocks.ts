@@ -200,17 +200,67 @@ const FIXTURE_SECTORS: readonly ConstellationSector[] = [
 ];
 
 /**
- * Sky-strip star fixture (contract 0.6.0, SPEC §7.14): a handful of bright
- * stars ordered by magnitude ascending (ties by catalog_id ascending), J2000
- * source pre-rotated by the backend to ecliptic of date. Includes a null name
- * (HR fallback) and a high-latitude star near the ±40° strip clip edge.
+ * Sky-strip star fixture (contract 0.6.0, SPEC §7.14): bright stars ordered by
+ * magnitude ascending (ties by catalog_id ascending), J2000 source
+ * pre-rotated by the backend to ecliptic of date. Star names use the exact
+ * BSC catalog spellings (Sharatan, Chort, Ras Elased Borealis) so fixtures
+ * mirror production; unnamed BSC stars (Fang, HR 5944) carry a null name and
+ * resolve through their catalog_id like the real API. Includes a high-latitude
+ * star near the ±40° strip clip edge and named stars for the Aries / Gemini /
+ * Leo / Scorpius stick figures (SPEC §7.14-2 amended) with plausible λ/β
+ * inside their fixture territories.
  */
 const FIXTURE_SKY_STARS: readonly StarPosition[] = [
   { catalog_id: 2491, name: 'Sirius', magnitude: -1.46, longitude: 104.08, latitude: -39.58 },
   { catalog_id: 2061, name: 'Betelgeuse', magnitude: 0.5, longitude: 88.79, latitude: 16.43 },
   { catalog_id: 1457, name: 'Aldebaran', magnitude: 0.85, longitude: 69.79, latitude: -5.47 },
+  // Scorpius (fixture sector 240.9°–247.0°)
+  { catalog_id: 6134, name: 'Antares', magnitude: 0.96, longitude: 243.4, latitude: -1.0 },
+  // Virgo
   { catalog_id: 5056, name: 'Spica', magnitude: 0.98, longitude: 203.84, latitude: -2.06 },
+  // Gemini (fixture sector 90.0°–119.1°)
+  { catalog_id: 2990, name: 'Pollux', magnitude: 1.14, longitude: 114.5, latitude: 6.4 },
+  // Leo (fixture sector 138.0°–175.2°)
+  { catalog_id: 3982, name: 'Regulus', magnitude: 1.35, longitude: 148.0, latitude: 0.5 },
+  // Scorpius
+  { catalog_id: 6527, name: 'Shaula', magnitude: 1.63, longitude: 245.8, latitude: -12.0 },
+  { catalog_id: 6553, name: 'Sargas', magnitude: 1.87, longitude: 244.6, latitude: -8.0 },
+  // Gemini
+  { catalog_id: 2421, name: 'Alhena', magnitude: 1.93, longitude: 97.0, latitude: 5.2 },
+  { catalog_id: 2891, name: 'Castor', magnitude: 1.98, longitude: 113.3, latitude: 2.4 },
+  // Aries (fixture sector 29.1°–53.7°)
+  { catalog_id: 617, name: 'Hamal', magnitude: 2.0, longitude: 33.0, latitude: 9.9 },
+  // Leo
+  { catalog_id: 4534, name: 'Denebola', magnitude: 2.14, longitude: 172.5, latitude: 5.3 },
+  // Scorpius
+  { catalog_id: 5953, name: 'Dschubba', magnitude: 2.32, longitude: 242.3, latitude: 5.0 },
+  // Leo
+  { catalog_id: 4357, name: 'Zosma', magnitude: 2.56, longitude: 158.0, latitude: 10.0 },
+  { catalog_id: 4057, name: 'Algieba', magnitude: 2.61, longitude: 145.5, latitude: 13.5 },
+  // Scorpius
+  { catalog_id: 5984, name: 'Graffias', magnitude: 2.62, longitude: 241.6, latitude: 8.0 },
+  // Aries
+  { catalog_id: 553, name: 'Sharatan', magnitude: 2.64, longitude: 31.6, latitude: 8.5 },
+  // Scorpius
+  { catalog_id: 6508, name: 'Lesath', magnitude: 2.69, longitude: 246.2, latitude: -13.0 },
+  { catalog_id: 5944, name: null, magnitude: 2.89, longitude: 242.6, latitude: 1.5 },
+  // Leo
+  { catalog_id: 4359, name: 'Chort', magnitude: 3.34, longitude: 156.5, latitude: -3.0 },
   { catalog_id: 7001, name: null, magnitude: 3.4, longitude: 213.2, latitude: 5.1 },
+  { catalog_id: 4031, name: 'Adhafera', magnitude: 3.44, longitude: 143.5, latitude: 13.0 },
+  // Gemini
+  { catalog_id: 2777, name: 'Wasat', magnitude: 3.53, longitude: 108.0, latitude: 11.0 },
+  { catalog_id: 1879, name: 'Meissa', magnitude: 3.54, longitude: 105.0, latitude: 8.5 },
+  // Leo
+  {
+    catalog_id: 3905,
+    name: 'Ras Elased Borealis',
+    magnitude: 3.88,
+    longitude: 141.0,
+    latitude: 12.0,
+  },
+  // Aries
+  { catalog_id: 546, name: 'Mesarthim', magnitude: 4.75, longitude: 29.8, latitude: 7.8 },
 ];
 
 function fixtureSky(): SkyBlock {
