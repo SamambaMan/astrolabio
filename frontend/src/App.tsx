@@ -8,6 +8,7 @@ import type {
   ChartRequest,
   ChartResponse,
   ConstellationsResponse,
+  EclipticConstellation,
   IngressResponse,
   OffsetPreference,
 } from './api/types';
@@ -22,6 +23,7 @@ import { LoadingLabel } from './components/LoadingLabel';
 import { PositionsTable } from './components/PositionsTable';
 import { PrintFooter, PrintHeader } from './components/PrintChrome';
 import { ProvenancePanel } from './components/ProvenancePanel';
+import { SkyStrip } from './components/SkyStrip';
 import { cardClass } from './components/styles';
 import type { TabId } from './components/tabIds';
 import type { ConstellationLabelEntry } from './components/WheelTooltip';
@@ -30,6 +32,8 @@ import { failureMessageOrGeneric, isBackendUnavailable } from './lib/errors';
 import type { UiFailure } from './lib/errors';
 import { DEFAULT_BIRTH_FORM_VALUES, DEFAULT_OFFSET_PREFERENCE } from './lib/formDefaults';
 import { formatYear, utcYearOfIso } from './lib/format';
+import { toggleSelection } from './lib/selection';
+import type { ChartSelection } from './lib/selection';
 import { decodeShareHash } from './lib/share';
 import type { BirthFormErrors, BirthFormField, BirthFormValues } from './lib/validation';
 import { validateBirthForm, withOffsetPreference } from './lib/validation';
@@ -87,7 +91,9 @@ export default function App() {
   const [lastAttempt, setLastAttempt] = useState<ChartContext | null>(null);
 
   const [hoveredBody, setHoveredBody] = useState<BodyName | null>(null);
-  const [selectedBody, setSelectedBody] = useState<BodyName | null>(null);
+  // ONE selection store for three surfaces — wheel ↔ sky strip ↔ positions
+  // table (SPEC §7.14-5, Q13). Hover never touches it (local preview only).
+  const [selection, setSelection] = useState<ChartSelection | null>(null);
 
   const [activeTab, setActiveTab] = useState<TabId>('positions');
   const [aboutOpen, setAboutOpen] = useState(false);
@@ -152,7 +158,7 @@ export default function App() {
       setComputing(true);
       setChartFailure(null);
       setLastAttempt({ request, preference });
-      setSelectedBody(null);
+      setSelection(null);
       setHoveredBody(null);
       try {
         const response = await fetchChart(
@@ -331,8 +337,42 @@ export default function App() {
   }, []);
 
   const handleBodySelect = useCallback((body: BodyName): void => {
-    setSelectedBody((previous) => (previous === body ? null : body));
+    setSelection((previous) => toggleSelection(previous, { type: 'body', id: body }));
   }, []);
+
+  const handleConstellationSelect = useCallback((constellation: EclipticConstellation): void => {
+    setSelection((previous) =>
+      toggleSelection(previous, { type: 'constellation', id: constellation }),
+    );
+  }, []);
+
+  // Esc or a click outside any selectable entity clears the persistent selection
+  // (global listeners; selectable elements carry data-selectable="true").
+  useEffect(() => {
+    if (selection === null) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSelection(null);
+    };
+    const handleDocumentClick = (event: MouseEvent): void => {
+      const target = event.target;
+      if (
+        target !== null &&
+        typeof target === 'object' &&
+        'closest' in target &&
+        typeof (target as Element).closest === 'function' &&
+        (target as Element).closest('[data-selectable="true"]') !== null
+      ) {
+        return;
+      }
+      setSelection(null);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('click', handleDocumentClick);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('click', handleDocumentClick);
+    };
+  }, [selection]);
 
   const handleIngressYearChange = useCallback((year: number): void => {
     setIngressYear(year);
@@ -341,6 +381,9 @@ export default function App() {
   const openAbout = useCallback((): void => setAboutOpen(true), []);
   const closeAbout = useCallback((): void => setAboutOpen(false), []);
 
+  const selectedBody: BodyName | null = selection?.type === 'body' ? selection.id : null;
+  const selectedConstellation: EclipticConstellation | null =
+    selection?.type === 'constellation' ? selection.id : null;
   const activeBody = hoveredBody ?? selectedBody;
   const chartUnavailable = chartFailure !== null && isBackendUnavailable(chartFailure);
   const chartFailureText =
@@ -356,6 +399,7 @@ export default function App() {
         chart={chart}
         activeBody={activeBody}
         selectedBody={selectedBody}
+        selectedConstellation={selectedConstellation}
         onBodyHover={setHoveredBody}
         onBodySelect={handleBodySelect}
       />
@@ -484,8 +528,10 @@ export default function App() {
                       constellationIndex={constellationIndex}
                       activeBody={activeBody}
                       selectedBody={selectedBody}
+                      selectedConstellation={selectedConstellation}
                       onBodyHover={setHoveredBody}
                       onBodySelect={handleBodySelect}
+                      onConstellationSelect={handleConstellationSelect}
                     />
                   </div>
                 ) : chartFailureText === null ? (
@@ -525,6 +571,15 @@ export default function App() {
             </div>
           </section>
         </div>
+
+        {/* Middle section (SPEC §7.14-6): full-width sky strip between wheel and tabs */}
+        <SkyStrip
+          chart={chart}
+          selectedBody={selectedBody}
+          selectedConstellation={selectedConstellation}
+          onBodySelect={handleBodySelect}
+          onConstellationSelect={handleConstellationSelect}
+        />
 
         <DataTabs activeTab={activeTab} onTabChange={setActiveTab} panels={tabs} />
       </main>

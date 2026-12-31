@@ -189,6 +189,45 @@ describe('locale files (en source, pt-BR parity)', () => {
     expect(ptFlat['app.footerIssuesLink']).not.toBe(enFlat['app.footerIssuesLink']);
   });
 
+  it('provide the sky strip keys, exact approved Moon footnote and tooltips in both languages (SPEC §7.14)', () => {
+    const skyKeys = [
+      'sky.heading',
+      'sky.hint',
+      'sky.placeholder',
+      'sky.ariaLabel',
+      'sky.eclipticLabel',
+      'sky.longitudeAxis',
+      'sky.moonFootnote',
+      'sky.bodyAria',
+      'sky.bandAria',
+      'sky.tooltip.hr',
+      'sky.tooltip.magnitude',
+      'sky.tooltip.starTitle',
+      'sky.tooltip.constellation',
+      'sky.tooltip.degree',
+      'provenance.skyHeading',
+      'provenance.skyStars',
+      'provenance.skyStarsUnavailable',
+      'provenance.skyFrame',
+      'provenance.skyFrameNote',
+      'provenance.skyMagnitudeLimit',
+      'provenance.skyStyle',
+      'provenance.skyStyleNote',
+      'provenance.skyMoonPosition',
+    ];
+    for (const key of skyKeys) {
+      expect(enFlat[key], `en:${key}`).toBeTruthy();
+      expect(ptFlat[key], `pt-BR:${key}`).toBeTruthy();
+    }
+    expect(enFlat['sky.moonFootnote']).toBe(
+      'Moon shown from geocentric position — may differ up to ~1° in altitude from the naked-eye view.',
+    );
+    expect(ptFlat['sky.moonFootnote']).toBeTruthy();
+    expect(ptFlat['sky.moonFootnote']).not.toBe(enFlat['sky.moonFootnote']);
+    expect(enFlat['sky.eclipticLabel']).toBe('ECLIPTIC · THE SOLAR PLANE');
+    expect(ptFlat['sky.eclipticLabel']).not.toBe(enFlat['sky.eclipticLabel']);
+  });
+
   it('provide the timezone_unresolved error message in both languages (SPEC §7.11 v3, contract 0.5.0)', () => {
     for (const key of ['errors.timezone_unresolved', 'errors.invalid_timezone']) {
       expect(enFlat[key], `en:${key}`).toBeTruthy();

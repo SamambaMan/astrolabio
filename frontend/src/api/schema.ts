@@ -55,7 +55,7 @@ export interface paths {
         put?: never;
         /**
          * Compute a natal chart
-         * @description Bodies: the 11 DE440 bodies of SPEC §3.5.5/Q5 (Sun, Moon, Mercury-Pluto, True Node) always, in BodyName order, plus Chiron as the 12th only when the resolved instant lies within its vendored table coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC (SPEC §5, §6.1-11); the loader enforces that exact bound. Outside that span Chiron is omitted everywhere (body, dignity, aspects) and chiron_unavailable_reason is set — never extrapolated. Houses per requested system (SPEC §3.5.2; Whole Sign does not exist). cusp 1 is Asc and cusp 10 is MC except under Equal, where cusps are Asc + n*30deg by definition.
+         * @description Bodies: the 11 DE440 bodies of SPEC §3.5.5/Q5 (Sun, Moon, Mercury-Pluto, True Node) always, in BodyName order, plus Chiron as the 12th only when the resolved instant lies within its vendored table coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC (SPEC §5, §6.1-11); the loader enforces that exact bound. Outside that span Chiron is omitted everywhere (body, dignity, aspects) and chiron_unavailable_reason is set — never extrapolated. Houses per requested system (SPEC §3.5.2; Whole Sign does not exist). cusp 1 is Asc and cusp 10 is MC except under Equal, where cusps are Asc + n*30deg by definition. Sky (contract 0.6.0): every successful response from a 0.6.0 backend also carries sky — the vendored Yale BSC star subset rotated to this same resolved birth instant (see SkyBlock; clients tolerate its absence on 0.5.0-shaped responses). Embedded here, DECIDED over a separate GET /sky (rationale in the file-header DECIDED block). Bodies (longitude/latitude of date) and constellation_sectors are unchanged and already carry everything else the strip plots; off-plane constellation labels, selection sync, pan, and strip styling are frontend constants, not contract material.
          */
         post: operations["postChart"];
         delete?: never;
@@ -377,7 +377,52 @@ export interface components {
             /** @example 44.6 */
             span_degrees: number | null;
         };
-        /** @description Natal chart (SPEC §6). Arrays are complete and ordered: bodies and dignities in BodyName order — the 11 DE440 bodies always, plus Chiron (12th, last) iff the resolved instant is within its vendored coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC (SPEC §5, §6.1-11); when Chiron is absent, chiron_unavailable_reason explains why and no Chiron dignity or aspect is emitted either. Houses 1..12 ascending; constellation_sectors in zodiacal order (exactly 13). */
+        /** @description One bright star of the vendored Yale Bright Star Catalog (BSC) subset (SPEC §7.14-4), delivered pre-rotated: catalog J2000 equatorial position -> ecliptic of date at the chart's resolved birth instant (precession only; the v1 subset carries no proper-motion term, and parallax/aberration/light-time do not apply to catalog stars at this precision). The frontend is pure projection + style from these numbers (§7.14-10). SEMANTIC RULES (the schema cannot express them): catalog_id is unique within SkyBlock.stars; longitude/latitude are rounded by the backend to 4 decimal places (~0.36 arcsec) before serialization — a stated precision far below catalog precision and strip pixel scale, in place of the bodies' full-float round-trip (§4), which mag<=5 display stars do not need. Source-frame RA/Dec is deliberately NOT exposed: output is already rotated, and shipping J2000 coordinates would invite a frontend double-rotation. */
+        StarPosition: {
+            /**
+             * @description Stable Yale Bright Star Catalog (HR) number. Unique within the response; doubles as the render key and the fallback label when name is null.
+             * @example 2491
+             */
+            catalog_id: number;
+            /**
+             * @description Proper name as catalogued (e.g. Sirius), or null when the catalog carries no proper name for the star — the key is always present; null is data, not absence. No Bayer/Flamsteed designation is synthesized into this field.
+             * @example Sirius
+             */
+            name: string | null;
+            /**
+             * @description Catalog apparent magnitude (V), as vendored (negative = brighter than magnitude 0; Sirius, -1.46, is the brightest catalog entry). Backend invariant: <= SkyBlock.star_catalog_magnitude_limit.
+             * @example -1.46
+             */
+            magnitude: number;
+            longitude: components["schemas"]["Longitude"];
+            /**
+             * @description Ecliptic latitude beta, degrees of date (+ the 4-decimal rounding above).
+             * @example -39.71
+             */
+            latitude: number;
+        };
+        /** @description Sky-strip star data (SPEC §7.14 / Q13), embedded in ChartResponse — DECIDED over a separate GET /sky endpoint; rationale in the file-header DECIDED block (stars depend only on the resolved birth instant, which POST /api/chart alone establishes including tz derivation/DST resolution; share-link hydration (§7.10) already posts the chart; one response = bodies, sectors, and stars from the same instant). There is no ChartResponse provenance block in 0.5.0 (provenance is frontend-assembled from meta + ConstellationsResponse.boundary_dataset_*), so the star_catalog_* fields mirror that pair: the catalog frame is the vendored source's frame, distinct from meta.frame, which describes the returned ecliptic-of-date coordinates. The Moon-geocentric footnote (§7.14-8) is intentionally absent here: localized frontend copy for a constant v1 fact already carried by meta.ephemeris_mode (see file-header DECIDED block). */
+        SkyBlock: {
+            /** @description The complete magnitude-limited subset (no ecliptic-latitude filtering — the frontend clips to the strip's ±40° window, SPEC §7.14-1). Ordered by magnitude ascending (brightest first), ties by catalog_id ascending. Count is determined by the vendored subset (SPEC §7.14-4 estimates ~400-500 at mag <= 5) and is deliberately not pinned by maxItems in this contract. */
+            stars: components["schemas"]["StarPosition"][];
+            /**
+             * @description Epoch/equinox of the vendored catalog positions before rotation (J2000 equatorial RA/Dec) — the input frame, like ConstellationsResponse.boundary_dataset_frame: B1875. Returned coordinates are NOT in this frame; they are ecliptic of date (meta.frame) at the resolved birth instant.
+             * @example J2000
+             * @enum {string}
+             */
+            star_catalog_frame: "J2000";
+            /**
+             * @description Provenance label for the vendored subset (catalog, magnitude limit, rotation note), displayed verbatim in the frontend Provenance panel — same treatment as ConstellationsResponse.boundary_dataset_source (English provenance label, not localized display copy; the panel's own label/note strings are frontend i18n keys).
+             * @example Yale Bright Star Catalog subset (magnitude <= 5.0), vendored CSV, J2000 positions precessed to the birth epoch
+             */
+            star_catalog_source: string;
+            /**
+             * @description Inclusion limit of the vendored subset (v1: 5.0); every stars[].magnitude <= this value is a backend invariant. Machine-readable counterpart of star_catalog_source so the Provenance panel never parses the label string.
+             * @example 5
+             */
+            star_catalog_magnitude_limit: number;
+        };
+        /** @description Natal chart (SPEC §6). Arrays are complete and ordered: bodies and dignities in BodyName order — the 11 DE440 bodies always, plus Chiron (12th, last) iff the resolved instant is within its vendored coverage, exact instants 1600-01-01 00:00 → 2500-12-31 00:00 UTC (SPEC §5, §6.1-11); when Chiron is absent, chiron_unavailable_reason explains why and no Chiron dignity or aspect is emitted either. Houses 1..12 ascending; constellation_sectors in zodiacal order (exactly 13). Contract 0.6.0 additively adds sky (SkyBlock): absent from wire-valid 0.5.0-shaped responses (hence not in required, per the GeocodeResult.time_zone precedent), MUST be emitted by 0.6.0 backends on every successful chart, and clients MUST tolerate its absence (the strip then renders without stars). All pre-0.6.0 fields are unchanged in name, shape, and semantics. */
         ChartResponse: {
             birth: components["schemas"]["ResolvedBirth"];
             house_system: components["schemas"]["HouseSystem"];
@@ -394,6 +439,7 @@ export interface components {
             /** @description Aligned 1:1 with bodies (Chiron dignity present iff its BodyPosition is; see chiron_unavailable_reason). */
             dignities: components["schemas"]["Dignity"][];
             constellation_sectors: components["schemas"]["ConstellationSector"][];
+            sky?: components["schemas"]["SkyBlock"];
             meta: components["schemas"]["Meta"];
         };
         /** @description Sun ingress into one ecliptic constellation (SPEC §3.4). duration_hms format is "<d>d HH:MM:SS>" with HH in 00..23 (e.g. "17d 05:23:41"); duration_days = duration_seconds / 86400. Duration fields are null only when the next ingress lies beyond the supported range — at bound 2649, only Sagittarius-2649 (the last, December entry): its duration ends at the Capricornus-2650 ingress (~Jan 20, 2650), beyond supported coverage (≤ 2649-12-31 23:59 UTC) even though the DE440 kernel runs to 2650-01-25 — never extrapolated. Capricornus-2649 is not null: its next ingress is Aquarius-2649 (Feb 2649), in range. */
@@ -650,7 +696,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Computed chart with resolved birth instant and meta. */
+            /** @description Computed chart with resolved birth instant, meta, and (contract 0.6.0) sky stars. */
             200: {
                 headers: {
                     [name: string]: unknown;

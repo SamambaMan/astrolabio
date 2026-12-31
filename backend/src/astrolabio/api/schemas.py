@@ -1,4 +1,4 @@
-"""Pydantic wire models mirroring ``backend/openapi.yaml`` v0.5.x exactly.
+"""Pydantic wire models mirroring ``backend/openapi.yaml`` v0.6.0 exactly.
 
 These models ARE the HTTP wire types (fields, nullability, numeric bounds and
 required-vs-optional presence follow the contract). Core calculation models
@@ -167,6 +167,21 @@ class ConstellationSector(_StrictModel):
     span_degrees: float | None = Field(default=None, ge=0.0, le=360.0)
 
 
+class StarPosition(_StrictModel):
+    catalog_id: int = Field(ge=1)
+    name: str | None
+    magnitude: float = Field(ge=-2.0, le=5.0)
+    longitude: Longitude
+    latitude: Latitude
+
+
+class SkyBlock(_StrictModel):
+    stars: list[StarPosition] = Field(min_length=1)
+    star_catalog_frame: Literal["J2000"]
+    star_catalog_source: str
+    star_catalog_magnitude_limit: float
+
+
 class ChartResponse(_StrictModel):
     birth: ResolvedBirth
     house_system: HouseSystem
@@ -180,6 +195,9 @@ class ChartResponse(_StrictModel):
         min_length=13, max_length=13
     )
     meta: ChartMeta
+    # Contract 0.6.0: additive optional field on the wire (absent in
+    # 0.5.0-shaped responses); 0.6.0 backends emit it on every chart.
+    sky: SkyBlock | None = None
 
 
 class IngressEntry(_StrictModel):

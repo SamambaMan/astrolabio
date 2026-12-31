@@ -331,6 +331,9 @@ in place.
 │ [Compute]    │   hover tooltips · row↔wheel linking          │
 │ DST banner   │                                               │
 ├──────────────┴───────────────────────────────────────────────┤
+│ SKY STRIP (§7.14): ecliptic-longitude strip, full width │
+│ gold territories · bodies · stars · drag to pan 360°    │
+├──────────────┴───────────────────────────────────────────────┤
 │ tabs: Positions table │ Ingress/duration table │ Provenance  │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -675,6 +678,72 @@ form chrome, not the pitch).
    footer pitch asserted rendered in both locales, `sitemap.xml` exists +
    well-formed, `robots.txt` has the `Sitemap:` line pointing at it.
 
+### 7.14 Sky strip — "the sky that night" (DECIDED Q13, 2026-12-31)
+
+**Goal (owner):** teach *"a planet in a constellation"* physically — the
+solar plane as the image's literal centerline, the 13 territories it crosses,
+the bodies standing in them. Owner: *"our solar system is a plane, almost
+flat… most people don't even know what 'Gemini in the sun' means. And they
+should!"* Style source of truth: `docs/design/sky-strip-mockup.html`
+(committed; owner reviewed live iterations: star glow halved, planet
+tints + albedo glow, Moon detached).
+
+**Decisions:**
+
+1. **Projection:** ecliptic-longitude strip — X = λ 0–360° (wraps), Y =
+   ecliptic latitude ±40°, **the dashed gold centerline IS the plane**.
+   Static snapshot of the birth instant — **no automatic motion, ever**
+   (owner: no star movement, no play button).
+2. **Variant B — IAU boundary territories (owner, over stick figures):** the
+   official 1930 boundaries as gold bands tiling the ecliptic (ARIES…
+   VIRGO with dashed dividers); off-plane regions (Orion, Canis Minor,
+   Hydra) shown as **stars + dim name label only — no figure lines**
+   (the plane doesn't visit them). Stick figures **rejected** in all
+   positions: folklore renditions, no IAU definition, license hunt for
+   zero teaching gain (mockup's dim lines were illustrative; owner
+   approved B for its territories, not its lines).
+3. **Bodies:** plotted from the **existing chart response** (λ/β of date —
+   no new ephemeris work). Style: tinted disc + thin glow. **Hue = curated
+   apparent-color constants** (Mercury `#9ca3af`, Venus `#fff4d6`, Mars
+   `#e8703a`, Jupiter `#f5e6c8`, Saturn `#ecd9a0`, Uranus `#a8e6e0`,
+   Neptune `#7aa8ff`, Moon `#e2e8f0`); **glow = published geometric
+   albedo**, deliberately thin: `7 + albedo·9` (Venus 0.69 ≈ 13px,
+   Mercury 0.14 ≈ 8px); **Moon exempt — fixed 16px** (satellite, own
+   class; albedo 0.14 made it vanish — owner). Sun: golden, larger,
+   special gradient. **Textures rejected** (invisible at 7px, asset
+   drift). Tint + albedo documented in Provenance.
+4. **Stars — new vendored dataset (§5 decision):** **Yale Bright Star
+   Catalog subset, magnitude ≤ 5** (**measured: 1,630 stars**, 272 with
+   proper names — SPEC's initial ~400–500 estimate was low; contract
+   never pinned count) as CSV beside `chiron.csv`, same playbook: fetch
+   script, `SHA256SUMS`, `backend/data/LICENSE`, provenance row. Positions
+   rotated J2000 → birth epoch (precession machinery §3.3 exists) →
+   ecliptic of date. Star style: radius `(6.5 − mag) · 1.55 + 1.2`,
+   glow `r · 1.7 + 4` (mockup-final: halved per owner), ice-blue halo.
+5. **Selection — one state, three surfaces (owner: "map and sky behavior
+   reflect one on another"):** single selection store shared by **wheel ↔
+   sky strip ↔ positions table** (3-way sync). Entity = **body |
+   constellation**. **Click = persistent** selection (highlights
+   everywhere; extends the existing wheel↔row pattern) · **hover = local
+   tooltip preview only**, no cross-view effect · Esc / outside-click
+   clears.
+6. **Layout:** three vertical sections — (1) header + form + wheel
+   **unchanged**, (2) **sky strip full-width middle section** (owner:
+   "below the user info form and the map"), (3) tabs
+   (positions/ingress/provenance) below, as today.
+7. **Pan:** manual drag only to traverse the 360° wrap. No arrows, no
+   autoplay.
+8. **Moon honesty (owner-approved copy, on-image footnote + Provenance):**
+   *"Moon shown from geocentric position — may differ up to ~1° in
+   altitude from the naked-eye view."* — §8 topocentric-Moon non-goal
+   unchanged.
+9. **Print:** `data-print="hide"` v1 (print output unchanged, §7.8).
+10. **Contract:** architect decides response shape (chart-response
+    extension vs. new endpoint); stars + epoch-rotated boundaries are
+    backend-served data.
+11. **i18n:** all new UI strings (labels, tooltips, footnote) — en +
+    pt-BR parity tests apply.
+
 ## 8. Non-Goals (v1)
 
 - Transits, secondary progressions, solar arcs (v2 candidate).
@@ -705,6 +774,7 @@ form chrome, not the pitch).
 | **Q10** | **Social preview (Open Graph)** — how should shared links look? | A) static branded card (1200×630) in `frontend/public/` · B) dynamic per-chart OG images (server-rendered) · C) no image, text-only card | **DECIDED: A** — B is impossible today (charts have no shareable URLs; server-rendering the wheel repeats Q9's rejected drift path), C looks lame. The card shows the **real ChartWheel** (screenshot of the actual component — the no-drift rule applies to OG art too), composed once at 1200×630, committed as PNG + regeneration script. Static tags in `index.html` (crawlers don't run JS) → **English copy only** (crawler metadata, exempt from en/pt-BR parity tests); `og:image` = absolute prod URL. |
 | **Q11** | **Shareable chart links** — how do users share the exact chart they're looking at? | A) server-side `/<userhash>` short links (stored mapping) · B) anchor `#c=<token>` with client-side encoded payload · C) plain readable query params in the anchor | **DECIDED: B** — A rejected: requires server-side storage of birth records (violates the stateless/no-DB doctrine §10.1, GDPR-shaped liability, geocoder ToS) and "hash" implies one-way (impossible to reconstruct) — it would be a reversible encoding anyway. C rejected by owner: wants a compact opaque-looking token. **Payload v1:** bit-packed 14 bytes (mode flag, days-since-1550, minutes+seconds of day, µ-degree lat/lon int32, house-system enum, tz XOR utc-offset) + tz name as UTF-8 tail → **base64url** (`A-Za-z0-9-_`, ~40 chars) → `#c=<token>`. Anchor transport = **birth data never reaches any server log** (fragments aren't sent over HTTP; CF/gunicorn never see it). Version nibble for future migration; invalid/foreign tokens are ignored gracefully (defaults stay). |
 | **Q12** | **Timezone field confusion** — users fill location and don't want to fill a timezone too; can the zone be derived from geocoded coordinates? | A) Google Time Zone API (2nd upstream call, billed) · B) offline lat/lng→zone lookup in backend · C) UX copy only, no derivation · D) drop tz from share payload & derive client-side | **DECIDED: B + derive-at-chart-time, field removed (v3, 2026-12-29)** — offline `tzfpy` (MIT code / ODbL data, polygons ship in the package = zero data maintenance). **The timezone block is gone from the form entirely** (owner: "i don't want it showing at all" — supersedes the v2 badge design of changelog 1.23): `birth.tz`/`utc_offset_seconds` both become optional-but-mutually-exclusive in contract 0.5.0, neither → backend derives the zone from lat/lon at chart time; resolver miss → 400 `timezone_unresolved` (en + pt-BR), never silent UTC. Zone visible only in Provenance. Geocode `time_zone` stays in contract, frontend no longer reads it. Input order amended: lat/lon below address search (§7.1). D rejected by owner after review (payload v1 keeps its tz tail — codec stays offline/pure; hydrated tz travels invisibly). A rejected: extra call + billing + failure mode for no accuracy gain (Google uses current boundaries too). Accuracy caveat + failure modes in §7.11. |
+| **Q13** | **Sky view to teach "planet in a constellation"** — how do users *see* the solar plane and the 13 territories? | A) round planisphere (horizon rim, zenith center) · B) rectangular ecliptic-longitude strip · C) stick-figure pictures · D) animated sky | **DECIDED: B with IAU boundary territories (owner, 2026-12-31)** — projected in ecliptic coords the plane becomes the literal horizontal centerline; gold bands = the 13 territories it crosses, off-plane = stars + dim label. C rejected (folklore data, no IAU definition, license hunt); A rejected (teaches horizon, not plane); D rejected (owner: no star movement, static only). Full design: §7.14 — 3-way selection sync (wheel ↔ sky ↔ table), middle-section layout, drag-pan, print-hide, Yale BSC star catalog (new vendored data), planet tint + albedo-glow style, Moon geocentric footnote. Mockup: `docs/design/sky-strip-mockup.html`. |
 
 ---
 
@@ -985,3 +1055,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.26** | 2026-12-30 | **Screen footer gains a feedback line (§7.1 element 7, owner request):** humorous bug-report call-to-action linking to GitHub Issues (`github.com/SamambaMan/astrolabio/issues`, new tab, noopener). Owner-chosen copy in both locales — en: "Mercury retrograde is not an excuse…" / pt-BR: "Mercúrio retrógrado não é desculpa…" (new i18n keys, parity). Lives inside the existing `data-print="hide"` footer (print unaffected). §7 ASCII diagram reconciled (removed stale `tz` field, input order per §7.1). Frontend-only, contract unchanged. |
 | **1.27** | 2026-12-30 | **Crawler/agent access files (§7.12, owner request):** new `frontend/public/robots.txt` (wildcard Allow, zero Disallow, explicit AI-crawler groups incl. `Google-Extended` — incident: in-browser Gemini reported `URL_FETCH_STATUS_GOOGLE_EXTENDED_OPT_OUT`, root cause = Cloudflare AI-scraper blocking, allowed by owner in CF dashboard; origin robots.txt was never at fault) and `frontend/public/llms.txt` (llmstxt.org format pointing at `/openapi.json` + `/docs` + endpoints, English-only crawler metadata per §7.9 parity exemption). CORS stays off and prerendering/SSR rejected (both owner decisions). Post-deploy: CF cache purge + verify origin copy wins over the edge-served default robots.txt. Frontend-only, contract unchanged. |
 | **1.28** | 2026-12-30 | **Static landing copy (§7.13, owner decision — "the page needs rendering"):** measured HTML shell = **0 indexable words**; all rich copy sat behind a modal click in the JS bundle. New committed Vite `transformIndexHtml` plugin injects the pitch (`about.title` as h1 + `about.intro`) from `en.json` into `index.html` at build — single source, injected copy == rendered copy by construction, English-only (§7.9 exemption). App keeps the prose in the existing `data-print="hide"` footer (already in both locales → no new i18n keys; header brand was already `<h1>`, unchanged). Adds `public/sitemap.xml` (one loc, no lastmod) + `Sitemap:` line in robots.txt (§7.12 test inverts to require both). Prerender/SSR stay rejected (§7.12-4 amended). Charts remain non-crawlable (§7.10). Search Console verification = owner follow-up. Frontend-only, contract unchanged. |
+| **1.29** | 2026-12-31 | **Sky strip (§7.14, Q13, owner):** new middle-section view — ecliptic-longitude strip (lambda wrap, beta ±40°) with the plane as centerline, IAU boundary territories (gold 13 + dim off-plane figures), bodies from existing chart data (tinted discs, albedo glow, Moon fixed 16px), new vendored **Yale BSC mag ≤5** star catalog (§5, chiron.csv playbook: fetch script + SHA256SUMS + LICENSE), epoch-rotated via §3.3 machinery. **3-way selection sync** (wheel ↔ sky ↔ table; click persistent, hover local-only). Layout: three sections (form+wheel / sky / tabs). Manual drag-pan only, static snapshot, Moon geocentric footnote, `data-print="hide"`. Style source: committed `docs/design/sky-strip-mockup.html` (owner-reviewed iterations: star glow halved, planet tints + albedo glow, Moon detached). Contract change (architect) + new i18n keys. |

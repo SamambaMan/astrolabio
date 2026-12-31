@@ -127,6 +127,24 @@
     "placeholder": "A roda do mapa aparece aqui assim que um mapa for calculado.",
     "regionLabel": "Roda do mapa e auxílios de leitura"
   },
+  "sky": {
+    "heading": "O céu naquela noite",
+    "hint": "Arraste na horizontal para percorrer os 360° da eclíptica. A linha central tracejada em dourado é o plano do sistema solar.",
+    "placeholder": "A faixa do céu aparece aqui assim que um mapa for calculado.",
+    "ariaLabel": "Faixa do céu para {{date}}: a eclíptica como plano solar, 13 territórios de constelações e {{bodies}} corpos.",
+    "eclipticLabel": "ECLÍPTICA · O PLANO SOLAR",
+    "longitudeAxis": "LONGITUDE ECLÍPTICA →",
+    "moonFootnote": "Lua mostrada a partir da posição geocêntrica — pode diferir em até ~1° na altitude em relação à visão a olho nu.",
+    "bodyAria": "{{body}} na longitude {{longitude}}°, constelação verdadeira {{constellation}}, {{degree}} dentro dela",
+    "bandAria": "Território de {{constellation}}: {{span}}° de largura, começando a {{start}}°",
+    "tooltip": {
+      "hr": "HR {{id}}",
+      "magnitude": "Magnitude {{magnitude}}",
+      "starTitle": "{{name}} · mag {{magnitude}}",
+      "constellation": "Constelação",
+      "degree": "Grau na constelação"
+    }
+  },
   "tabs": {
     "label": "Dados do mapa",
     "positions": "Posições",
@@ -213,6 +231,15 @@
     "boundaryFrameNote": "As fronteiras são fixas no referencial equatorial B1875; as posições dos corpos são precessadas para B1875 antes da classificação. As longitudes acima são sempre da data — esse referencial nunca aparece nos campos de longitude.",
     "boundarySource": "Fonte",
     "boundaryUnavailable": "Metadados da base de fronteiras indisponíveis — a requisição de referência falhou.",
+    "skyHeading": "Faixa do céu",
+    "skyStars": "Catálogo de estrelas",
+    "skyStarsUnavailable": "Os dados do catálogo de estrelas estão ausentes desta resposta; a faixa é renderizada sem estrelas.",
+    "skyFrame": "Referencial do catálogo (entrada)",
+    "skyFrameNote": "As estrelas embutidas trazem posições equatoriais J2000; o backend as precessiona para a eclíptica da data no instante de nascimento do mapa. As longitudes e latitudes retornadas das estrelas já estão em meta.frame.",
+    "skyMagnitudeLimit": "Limite de magnitude",
+    "skyStyle": "Tinta e brilho dos corpos",
+    "skyStyleNote": "Matiz = constantes de cor aparente curadas por corpo; raio do brilho = 7 + albedo geométrico · 9 px, fino de propósito. A Lua é isenta com brilho fixo de 16 px; o Sol usa um gradiente dourado especial. Os albedos são valores geométricos publicados.",
+    "skyMoonPosition": "Posição da Lua",
     "referenceHeading": "Respostas de referência",
     "referenceNote": "Respostas multi-instante e estáticas avaliam ΔT em seu instante computed_at; cada linha de ingresso traz seu próprio ΔT autoritativo.",
     "capabilitiesMeta": "Documento de capacidades",

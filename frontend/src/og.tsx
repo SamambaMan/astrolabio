@@ -46,8 +46,10 @@ export function OgCard() {
           constellationIndex={constellationIndex}
           activeBody={null}
           selectedBody={null}
+          selectedConstellation={null}
           onBodyHover={noop}
           onBodySelect={noop}
+          onConstellationSelect={noop}
         />
       </div>
     </div>

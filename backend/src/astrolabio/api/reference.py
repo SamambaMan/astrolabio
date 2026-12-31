@@ -9,6 +9,11 @@ BOUNDARY_DATASET_SOURCE: Final[str] = (
     "IAU 1930 Delporte boundaries via VizieR VI/49 "
     "(Bill Gray constbnd.dat, B1875 rendition)"
 )
+STAR_CATALOG_SOURCE: Final[str] = (
+    "Yale Bright Star Catalog subset (magnitude <= 5.0) via VizieR V/50 "
+    "(Hoffleit & Warren 1991), vendored CSV, J2000 positions precessed to "
+    "the birth epoch"
+)
 
 CONSTELLATION_GLYPHS: Final[dict[str, str]] = {
     "aries": "♈",

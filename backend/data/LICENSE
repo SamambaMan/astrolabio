@@ -167,8 +167,72 @@ Provenance and terms / licence status
   obligation on the application; not AGPL.
 
 --------------------------------------------------------------------------------
+5. stars_bsc5.csv — Yale Bright Star Catalogue (BSC5) subset, magnitude <= 5.0
+--------------------------------------------------------------------------------
+
+What it is
+  1,630 bright stars (Harvard Revised / HR numbers, unique) with visual
+  magnitude <= 5.0, of which 272 carry a proper name from the catalogue's
+  remarks. Columns: hr, name, magnitude, ra_deg, dec_deg. Positions are the
+  catalogue's equinox/epoch J2000.0 (FK5) right ascension and declination in
+  degrees; proper names come verbatim (case-normalized) from V/50/notes
+  category N ("Star names"), and `name` is empty when the remark does not
+  begin with an unambiguous proper name (no Bayer/Flamsteed designation is
+  synthesized — per the API contract, the wire ``name`` is null instead).
+  Note: the SPEC §7.14-4 estimate of ~400-500 stars at magnitude <= 5 was
+  low; the actual VizieR V/50 subset at Vmag <= 5.0 is 1,630 stars.
+
+Provenance of the vendored file
+  Generated 2026-12-31 by scripts/fetch_stars.py from the VizieR catalogue
+  V/50 (Bright Star Catalogue, 5th Revised Ed.):
+    table V/50/catalog: HR, Vmag <= 5.0, RAJ2000, DEJ2000
+    table V/50/notes:   category N: (Star names), HR, Count, Remark
+  VizieR V/50 metadata (from the ASU response): title "Bright Star Catalogue,
+  5th Revised Ed. (Hoffleit+, 1991)", creator Hoffleit D., publication date
+  1997-12-09, data centre CDS/VizieR.
+  Retrieval note: on 2026-12-31 the CDS Strasbourg service was experiencing a
+  cyber-security incident and its /viz-bin endpoints returned HTTP 404 (the
+  CDS fallback page listed official VizieR mirrors); the script fetched V/50
+  from the official VizieR mirror at IDIA (https://vizier.idia.ac.za, VizieR
+  7.6.1), with the other mirrors as fallbacks. The committed CSV is derived
+  from those responses; no network access happens at app runtime.
+
+Underlying data
+  The Bright Star Catalogue, 5th Revised Ed. (Preliminary Version),
+  Hoffleit D., Warren Jr W.H., Astronomical Data Center, NSSDC/ADC (1991);
+  CDS documentation corrections 1993-1995 (F. Ochsenbein). The catalogue's
+  byte-by-byte ReadMe (V/50 ReadMe) states the preliminary fifth edition
+  supersedes the published/machine-readable Hoffleit (1982, Yale University
+  Observatory) versions and was made available for dissemination on the
+  Astronomical Data Center CD-ROM.
+
+Citation
+  Hoffleit, D. & Warren, W. H. Jr., "The Bright Star Catalogue, 5th Revised
+  Edition", Astronomical Data Center, NSSDC/ADC (1991); VizieR catalogue
+  V/50 (CDS, Strasbourg; DOI 10.26093/cds/vizier).
+
+Terms / licence status (checked 2026-12-31)
+  - The V/50 ReadMe contains no explicit copyright or licence statement; it
+    is a factual star catalogue published by Yale University Observatory /
+    NASA ADC and distributed by CDS/VizieR.
+  - VizieR V/50 metadata declares rights_uri
+    https://cds.unistra.fr/vizier-org/licences_vizier.html. The CDS General
+    Terms and Conditions of Use (https://cds.unistra.fr/legals/, read
+    2026-12-31; text also summarized in section 1 above) state that datasets
+    containing only public information are distributed under an Open Licence
+    or ODbL or CC-BY, that a dataset's specific licence (when any) is given
+    on the dataset page, and that datasets must be cited with their DOI when
+    available and with the supplying service (at least "CDS/VizieR").
+  - No separate dataset-specific licence text was found for V/50 on
+    2026-12-31 (the CDS VizieR licences page itself returned HTTP 404 during
+    the CDS incident). Astrolabio therefore cites the catalogue/VizieR as
+    required and treats this small factual subset as public astronomical
+    data; no license is invented or assumed beyond those terms.
+
+--------------------------------------------------------------------------------
 Summary of SHA-256 pins (see SHA256SUMS)
 --------------------------------------------------------------------------------
-  chiron.csv    d2cee203085e0508faeb7a81f0cdb3dc0e49baa6190047806f05ce2226201154
-  constbnd.dat  409a1496dfc6b3ef2a407bcfebb98f573a5d3f750aaa4d48508b842a9913be30
-  de440.bsp     a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5
+  chiron.csv      d2cee203085e0508faeb7a81f0cdb3dc0e49baa6190047806f05ce2226201154
+  constbnd.dat    409a1496dfc6b3ef2a407bcfebb98f573a5d3f750aaa4d48508b842a9913be30
+  de440.bsp       a4ce9bf9b3282becc9f4b2ac3cebe03a2ae7599981aabd7265fd8482fff7c4b5
+  stars_bsc5.csv  21ca0ee377d88a8ab07cac5d568221c5602eaf24f84552e3d7fc4201c1290493

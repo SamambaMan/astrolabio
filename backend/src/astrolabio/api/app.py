@@ -1,6 +1,6 @@
 """FastAPI adapter for Astrolabio (thin web layer over the pure core).
 
-Implements all six contract endpoints (``backend/openapi.yaml`` v0.5.x):
+Implements all six contract endpoints (``backend/openapi.yaml`` v0.6.0):
 ``/healthz``, ``/api/capabilities``, ``/api/constellations``, ``/api/chart``,
 ``/api/ingress`` and ``/api/geocode``. Calculation logic lives in the
 web-free core modules; this module only validates/parses requests, maps core
@@ -29,6 +29,7 @@ from astrolabio.api.reference import (
     BOUNDARY_DATASET_SOURCE,
     CONSTELLATION_ABBREVIATIONS,
     CONSTELLATION_GLYPHS,
+    STAR_CATALOG_SOURCE,
 )
 from astrolabio.api.schemas import (
     Angles,
@@ -54,6 +55,8 @@ from astrolabio.api.schemas import (
     IngressResponse,
     Meta,
     ResolvedBirth,
+    SkyBlock,
+    StarPosition,
     _StrictModel,
 )
 from astrolabio.api.settings import REPO_ROOT, Settings, get_settings
@@ -86,6 +89,12 @@ from astrolabio.model import (
     EphemerisMode,
     Frame,
     HouseSystem,
+)
+from astrolabio.stars import (
+    STAR_CATALOG_FRAME,
+    STAR_CATALOG_MAGNITUDE_LIMIT,
+    StarCatalog,
+    load_star_catalog,
 )
 
 logger = logging.getLogger("astrolabio.api")
@@ -128,6 +137,7 @@ class AppServices:
         self._catalog: BoundaryCatalog | None = None
         self._chiron: ChironTable | None = None
         self._ingress: IngressCalculator | None = None
+        self._stars: StarCatalog | None = None
         self._chart: ChartCalculator | None = None
 
     @property
@@ -163,6 +173,14 @@ class AppServices:
         return self._ingress
 
     @property
+    def star_catalog(self) -> StarCatalog:
+        if self._stars is None:
+            with self._lock:
+                if self._stars is None:
+                    self._stars = load_star_catalog(self._data_dir)
+        return self._stars
+
+    @property
     def chart_calculator(self) -> ChartCalculator:
         if self._chart is None:
             with self._lock:
@@ -172,6 +190,7 @@ class AppServices:
                         self.catalog,
                         self.chiron_table,
                         self.ingress_calculator,
+                        self.star_catalog,
                     )
         return self._chart
 
@@ -308,6 +327,21 @@ def _chart_response(chart: ChartResult) -> ChartResponse:
         )
         for sector in chart.constellation_sectors
     ]
+    sky = SkyBlock(
+        stars=[
+            StarPosition(
+                catalog_id=star.catalog_id,
+                name=star.name,
+                magnitude=star.magnitude,
+                longitude=star.longitude,
+                latitude=star.latitude,
+            )
+            for star in chart.stars
+        ],
+        star_catalog_frame=STAR_CATALOG_FRAME,
+        star_catalog_source=STAR_CATALOG_SOURCE,
+        star_catalog_magnitude_limit=STAR_CATALOG_MAGNITUDE_LIMIT,
+    )
     return ChartResponse(
         birth=_resolved_birth_schema(chart.birth),
         house_system=chart.house_system,
@@ -325,6 +359,7 @@ def _chart_response(chart: ChartResult) -> ChartResponse:
             computed_at=chart.computed_at,
             aspect_orbs=_aspect_orbs_schema(),
         ),
+        sky=sky,
     )
 
 
@@ -342,7 +377,7 @@ def create_app(
     )
     app = FastAPI(
         title="Astrolabio API",
-        version="0.5.0",
+        version="0.6.0",
         description=(
             "Astronomically accurate natal charts over the 13 real IAU "
             "ecliptic constellations (SPEC §1-§3)."

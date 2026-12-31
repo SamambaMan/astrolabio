@@ -32,8 +32,11 @@ interface ChartWheelProps {
   /** Effective highlight (hovered row/body takes precedence over the selected body). */
   activeBody: BodyName | null;
   selectedBody: BodyName | null;
+  /** Persistent constellation selection shared with the sky strip and positions table (§7.14-5). */
+  selectedConstellation: EclipticConstellation | null;
   onBodyHover: (body: BodyName | null) => void;
   onBodySelect: (body: BodyName) => void;
+  onConstellationSelect: (constellation: EclipticConstellation) => void;
 }
 
 function isActivationKey(event: KeyboardEvent<SVGGElement>): boolean {
@@ -85,15 +88,18 @@ export function ChartWheel({
   constellationIndex,
   activeBody,
   selectedBody,
+  selectedConstellation,
   onBodyHover,
   onBodySelect,
+  onConstellationSelect,
 }: ChartWheelProps) {
   const { t, i18n } = useTranslation();
   const locale = intlLocale(i18n.language);
 
   const [hoverTarget, setHoverTarget] = useState<WheelTarget | null>(null);
   const [focusTarget, setFocusTarget] = useState<WheelTarget | null>(null);
-  const [pinnedSector, setPinnedSector] = useState<EclipticConstellation | null>(null);
+  // Selection lives in App (shared with sky strip + table, SPEC §7.14-5).
+  const pinnedSector = selectedConstellation;
 
   const sectors = useMemo(
     () => buildSectorGeometry(chart.constellation_sectors),
@@ -198,7 +204,7 @@ export function ChartWheel({
     );
   };
   const togglePinnedSector = (constellation: EclipticConstellation): void => {
-    setPinnedSector((current) => (current === constellation ? null : constellation));
+    onConstellationSelect(constellation);
   };
 
   const wheelAria = t('wheel.ariaLabel', {
@@ -345,6 +351,7 @@ export function ChartWheel({
                   data-testid={`wheel-sector-${sector.constellation}`}
                   data-selected={pinned ? 'true' : 'false'}
                   data-active={highlighted ? 'true' : 'false'}
+                  data-selectable="true"
                   tabIndex={0}
                   role="button"
                   aria-pressed={pinned}
@@ -424,6 +431,7 @@ export function ChartWheel({
                   data-testid={`wheel-body-${body.name}`}
                   data-active={isActive ? 'true' : 'false'}
                   data-selected={isSelected ? 'true' : 'false'}
+                  data-selectable="true"
                   tabIndex={0}
                   role="button"
                   aria-pressed={isSelected}

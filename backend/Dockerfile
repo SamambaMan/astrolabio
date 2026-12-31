@@ -46,10 +46,11 @@ RUN npm run build
 # --------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS data
 WORKDIR /app/backend
-COPY backend/scripts/fetch_data.py scripts/fetch_data.py
-COPY backend/data/SHA256SUMS backend/data/constbnd.dat backend/data/chiron.csv backend/data/LICENSE data/
+COPY backend/scripts/fetch_data.py backend/scripts/fetch_stars.py scripts/
+COPY backend/data/SHA256SUMS backend/data/constbnd.dat backend/data/chiron.csv backend/data/stars_bsc5.csv backend/data/LICENSE data/
 RUN python scripts/fetch_data.py \
-    && python scripts/fetch_data.py --verify
+    && python scripts/fetch_data.py --verify \
+    && python scripts/fetch_stars.py --verify
 
 # --------------------------------------------------------------------------
 # base: Python 3.12 runtime + pinned uv binary
@@ -93,12 +94,13 @@ COPY --from=data --chown=astrolabio:astrolabio /app/backend/data ./data
 COPY --from=builder --chown=astrolabio:astrolabio /app/backend/.venv ./.venv
 COPY --chown=astrolabio:astrolabio backend/pyproject.toml backend/uv.lock backend/.python-version ./
 COPY --chown=astrolabio:astrolabio backend/src ./src
-COPY --chown=astrolabio:astrolabio backend/scripts/fetch_data.py ./scripts/fetch_data.py
+COPY --chown=astrolabio:astrolabio backend/scripts/fetch_data.py backend/scripts/fetch_stars.py ./scripts/
 COPY --from=frontend-builder --chown=astrolabio:astrolabio /app/frontend/dist /app/frontend/dist
 
 # Offline integrity check (SPEC §10.6 "verified at build") + AGPL boundary
 # assertion (SPEC §10.1/§10.5-4): prod must NOT be able to import swisseph.
 RUN .venv/bin/python scripts/fetch_data.py --verify \
+    && .venv/bin/python scripts/fetch_stars.py --verify \
     && ! .venv/bin/python -c "import swisseph" 2>/dev/null
 
 USER astrolabio
@@ -130,7 +132,7 @@ COPY backend/src ./src
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --group dev
 COPY --from=data /app/backend/data ./data
-COPY backend/scripts/fetch_data.py backend/scripts/dev_entrypoint.sh ./scripts/
+COPY backend/scripts/fetch_data.py backend/scripts/fetch_stars.py backend/scripts/dev_entrypoint.sh ./scripts/
 COPY backend/tests ./tests
 COPY backend/openapi.yaml ./openapi.yaml
 COPY frontend/package.json frontend/package-lock.json /app/frontend/
@@ -159,7 +161,8 @@ COPY backend/openapi.yaml ./openapi.yaml
 COPY --from=data /app/backend/data ./data
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --group dev --group oracle
-RUN .venv/bin/python scripts/fetch_data.py --verify
+RUN .venv/bin/python scripts/fetch_data.py --verify \
+    && .venv/bin/python scripts/fetch_stars.py --verify
 # Default command: full suite INCLUDING the oracle tests (default addopts
 # excludes `-m oracle`; clearing addopts runs everything).
 CMD ["pytest", "-o", "addopts=", "-q"]

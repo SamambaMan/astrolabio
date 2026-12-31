@@ -35,6 +35,8 @@ import type {
   IngressResponse,
   Meta,
   ResolvedBirth,
+  SkyBlock,
+  StarPosition,
 } from './types';
 import { computeAspects } from '../wheel/aspects';
 import { houseOfLongitude, offsetWithinSector, resolveSectors } from '../wheel/geometry';
@@ -196,6 +198,30 @@ const FIXTURE_SECTORS: readonly ConstellationSector[] = [
   { constellation: 'aquarius', start_longitude: 327.6, span_degrees: 24.5 },
   { constellation: 'pisces', start_longitude: 352.1, span_degrees: 37.0 },
 ];
+
+/**
+ * Sky-strip star fixture (contract 0.6.0, SPEC §7.14): a handful of bright
+ * stars ordered by magnitude ascending (ties by catalog_id ascending), J2000
+ * source pre-rotated by the backend to ecliptic of date. Includes a null name
+ * (HR fallback) and a high-latitude star near the ±40° strip clip edge.
+ */
+const FIXTURE_SKY_STARS: readonly StarPosition[] = [
+  { catalog_id: 2491, name: 'Sirius', magnitude: -1.46, longitude: 104.08, latitude: -39.58 },
+  { catalog_id: 2061, name: 'Betelgeuse', magnitude: 0.5, longitude: 88.79, latitude: 16.43 },
+  { catalog_id: 1457, name: 'Aldebaran', magnitude: 0.85, longitude: 69.79, latitude: -5.47 },
+  { catalog_id: 5056, name: 'Spica', magnitude: 0.98, longitude: 203.84, latitude: -2.06 },
+  { catalog_id: 7001, name: null, magnitude: 3.4, longitude: 213.2, latitude: 5.1 },
+];
+
+function fixtureSky(): SkyBlock {
+  return {
+    stars: FIXTURE_SKY_STARS.map((star) => ({ ...star })),
+    star_catalog_frame: 'J2000',
+    star_catalog_source:
+      'Yale Bright Star Catalog subset (magnitude <= 5.0), vendored CSV, J2000 positions precessed to the birth epoch',
+    star_catalog_magnitude_limit: 5.0,
+  };
+}
 
 const FIXTURE_ANGLES = { asc: 135.0, mc: 46.5 } as const;
 
@@ -380,6 +406,7 @@ function buildFixtureChart(): ChartResponse {
     aspects,
     dignities,
     constellation_sectors: sectors,
+    sky: fixtureSky(),
     meta: { ...mockMeta(), aspect_orbs: { ...MOCK_ASPECT_ORBS } },
   };
 }

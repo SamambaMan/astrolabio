@@ -48,6 +48,13 @@ DIGNITY_KEYS = {
     "in_exaltation",
 }
 SECTOR_KEYS = {"constellation", "start_longitude", "span_degrees"}
+STAR_KEYS = {"catalog_id", "name", "magnitude", "longitude", "latitude"}
+SKY_KEYS = {
+    "stars",
+    "star_catalog_frame",
+    "star_catalog_source",
+    "star_catalog_magnitude_limit",
+}
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -120,6 +127,7 @@ def _openapi_object_schema(name: str) -> dict[str, Any]:
     required: set[str] = set()
     additional_properties: bool | None = None
     required_buffer: str | None = None
+    in_properties = False
     for line in block:
         stripped = line.strip()
         indent = len(line) - len(line.lstrip(" "))
@@ -130,6 +138,8 @@ def _openapi_object_schema(name: str) -> dict[str, Any]:
                 required = {item.strip() for item in raw.split(",") if item.strip()}
                 required_buffer = None
             continue
+        if indent == 6:
+            in_properties = stripped == "properties:"
         if indent == 6 and stripped.startswith("required:"):
             raw = stripped.split(":", 1)[1].strip()
             if not raw or ("[" in raw and "]" not in raw):
@@ -139,7 +149,7 @@ def _openapi_object_schema(name: str) -> dict[str, Any]:
                 required = {item.strip() for item in inner.split(",") if item.strip()}
         elif indent == 6 and stripped == "additionalProperties: false":
             additional_properties = False
-        elif indent == 8 and stripped.endswith(":") and stripped != "properties:":
+        elif in_properties and indent == 8 and stripped.endswith(":"):
             properties.add(stripped[:-1].strip())
     return {
         "properties": properties,
@@ -389,6 +399,7 @@ def test_chart_response_contract_shape(client: Any) -> None:
         "dignities",
         "constellation_sectors",
         "meta",
+        "sky",
     }
     assert body["house_system"] == "placidus"
     assert body["chiron_unavailable_reason"] is None
@@ -442,6 +453,24 @@ def test_chart_response_contract_shape(client: Any) -> None:
         if sector["span_degrees"] is not None:
             assert 0.0 <= sector["span_degrees"] <= 360.0
     _assert_meta(body["meta"], chart=True)
+    # Contract 0.6.0 sky block (always emitted by a 0.6.0 backend).
+    sky = body["sky"]
+    assert set(sky) == SKY_KEYS
+    assert sky["star_catalog_frame"] == "J2000"
+    assert sky["star_catalog_magnitude_limit"] == 5.0
+    assert "Yale Bright Star Catalog" in sky["star_catalog_source"]
+    assert len(sky["stars"]) > 300
+    for star in sky["stars"]:
+        assert set(star) == STAR_KEYS
+        assert star["catalog_id"] >= 1
+        assert -2.0 <= star["magnitude"] <= 5.0
+        assert 0.0 <= star["longitude"] < 360.0
+        assert -90.0 <= star["latitude"] <= 90.0
+        assert round(star["longitude"], 4) == star["longitude"]
+        assert round(star["latitude"], 4) == star["latitude"]
+    assert sky["stars"] == sorted(
+        sky["stars"], key=lambda star: (star["magnitude"], star["catalog_id"])
+    )
     # Chart meta.delta_t is evaluated at the resolved birth instant.
     birth_instant = datetime.fromisoformat(
         body["birth"]["utc_datetime"].replace("Z", "+00:00")
@@ -722,7 +751,7 @@ def test_api_error_code_enum_matches_openapi_contract() -> None:
     assert "timezone_unresolved" in contract_values
 
 
-def test_chart_conforms_to_openapi_v050_schema(client: Any) -> None:
+def test_chart_conforms_to_openapi_v060_schema(client: Any) -> None:
     birth_schema = _openapi_object_schema("BirthInput")
     assert birth_schema["additional_properties"] is False
     assert birth_schema["required"] == {"datetime_local", "latitude", "longitude"}
@@ -750,10 +779,20 @@ def test_chart_conforms_to_openapi_v050_schema(client: Any) -> None:
         "constellation_sectors",
         "meta",
     }
-    assert chart_schema["properties"] == chart_schema["required"]
+    # Contract 0.6.0 adds sky as an optional property (not in required).
+    assert chart_schema["properties"] == chart_schema["required"] | {"sky"}
+
+    sky_schema = _openapi_object_schema("SkyBlock")
+    assert sky_schema["additional_properties"] is False
+    assert sky_schema["required"] == SKY_KEYS
+    assert sky_schema["properties"] == SKY_KEYS
+    star_schema = _openapi_object_schema("StarPosition")
+    assert star_schema["additional_properties"] is False
+    assert star_schema["required"] == STAR_KEYS
+    assert star_schema["properties"] == STAR_KEYS
 
     # Derivative path (neither tz nor utc_offset_seconds in request body) must
-    # still emit a full response conforming to the 0.5.0 declared shape.
+    # still emit a full response conforming to the 0.6.0 declared shape.
     response = client.post(
         "/api/chart",
         json={

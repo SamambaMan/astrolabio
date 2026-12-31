@@ -55,6 +55,31 @@ describe('typed mock fixtures (milestone 1)', () => {
     expect(ophiuchus?.domicile_ruler).toBeNull();
   });
 
+  it('carries a contract-0.6.0 sky block with magnitude-ordered stars (SPEC §7.14)', () => {
+    expect(chart.sky).toBeDefined();
+    const sky = chart.sky;
+    if (!sky) throw new Error('missing sky fixture');
+    expect(sky.star_catalog_frame).toBe('J2000');
+    expect(sky.star_catalog_magnitude_limit).toBe(5);
+    expect(sky.star_catalog_source).toContain('Yale Bright Star Catalog');
+    expect(sky.stars.length).toBeGreaterThanOrEqual(3);
+    const ids = new Set(sky.stars.map((star) => star.catalog_id));
+    expect(ids.size).toBe(sky.stars.length);
+    const sorted = [...sky.stars].sort(
+      (a, b) => a.magnitude - b.magnitude || a.catalog_id - b.catalog_id,
+    );
+    expect(sky.stars).toEqual(sorted);
+    expect(sky.stars.some((star) => star.name === null)).toBe(true);
+    for (const star of sky.stars) {
+      expect(star.magnitude).toBeLessThanOrEqual(sky.star_catalog_magnitude_limit);
+      expect(star.magnitude).toBeGreaterThanOrEqual(-2);
+      expect(star.longitude).toBeGreaterThanOrEqual(0);
+      expect(star.longitude).toBeLessThan(360);
+      expect(star.latitude).toBeGreaterThanOrEqual(-90);
+      expect(star.latitude).toBeLessThanOrEqual(90);
+    }
+  });
+
   it('echoes the request birth and house system in the chart response', () => {
     const custom = mockChart({
       birth: { ...MOCK_DEFAULT_BIRTH, latitude: -23.5505, longitude: -46.6333 },

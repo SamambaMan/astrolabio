@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Astrolabio — Sky Strip mockup (style draft, illustrative positions)</title>
+    <style>
+      :root {
+        --bg: #04070f;
+        --panel: #0a1120;
+        --line: #1e2d4a;
+        --gold: #e8b84b;
+        --gold-dim: rgba(232, 184, 75, 0.28);
+        --cyan: #67e8f9;
+        --text: #cbd5e1;
+        --dim: #64748b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 14px/1.55 ui-sans-serif, system-ui, sans-serif;
+        padding: 32px 24px 64px;
+      }
+      h1 { font-size: 20px; margin: 0 0 4px; color: #f1f5f9; }
+      h2 { font-size: 15px; margin: 36px 0 4px; color: var(--gold); letter-spacing: 0.04em; }
+      .sub { color: var(--dim); margin: 0 0 8px; max-width: 1100px; }
+      .caption { color: var(--dim); font-size: 12.5px; max-width: 1100px; margin: 6px 0 0; }
+      .caption b { color: var(--text); font-weight: 600; }
+      .frame {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        overflow: hidden;
+        margin-top: 12px;
+        max-width: 1460px;
+      }
+      svg { display: block; }
+      .legend {
+        display: flex; gap: 22px; flex-wrap: wrap;
+        padding: 10px 16px; border-top: 1px solid var(--line);
+        font-size: 12px; color: var(--dim);
+      }
+      .legend span { display: inline-flex; align-items: center; gap: 7px; }
+      .notes { max-width: 1100px; margin-top: 40px; border-top: 1px solid var(--line); padding-top: 20px; }
+      .notes h3 { font-size: 13px; color: var(--cyan); margin: 18px 0 6px; letter-spacing: 0.06em; text-transform: uppercase; }
+      .notes li { margin: 4px 0; }
+      .notes ul { padding-left: 20px; margin: 4px 0; }
+      code { background: #0f1a30; padding: 1px 5px; border-radius: 4px; font-size: 12.5px; }
+      .badge {
+        display: inline-block; font-size: 11px; letter-spacing: 0.08em;
+        text-transform: uppercase; color: var(--gold);
+        border: 1px solid var(--gold-dim); border-radius: 999px;
+        padding: 2px 10px; margin-left: 10px; vertical-align: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Sky Strip — style mockup <span class="badge">illustrative positions</span></h1>
+    <p class="sub">
+      Ecliptic-longitude strip (≈50°–190° window of a full 360° wrap). The
+      horizontal centerline <b>is</b> the solar system's plane — we view it
+      edge-on from inside, so planets cluster on the line, and the line passes
+      through 13 constellation territories. Positions are hand-placed for style
+      discussion (real longitudes, approximate stars); production uses the real
+      ephemeris + a vendored star catalog. No motion, static SVG, observatory dark.
+    </p>
+
+    <h2>VARIANT A — STICK FIGURES <span class="badge">needs new dataset · license review</span></h2>
+    <p class="caption">
+      The classic pictures: stars joined by thin bright lines. Familiar, but these
+      lines are <b>folklore renditions</b> — not defined by the IAU, each source
+      carries its own license. Not in the repo today.
+    </p>
+    <div class="frame" id="frameA"></div>
+
+    <h2>VARIANT B — IAU BOUNDARY TERRITORIES <span class="badge">data already vendored</span></h2>
+    <p class="caption">
+      The official 1930 boundaries as <b>gold territories the Sun's path crosses</b>
+      (the 13) — off-plane figures (Orion, Canis Minor, Hydra) stay dim and
+      un-territoried: the plane doesn't visit them. This is the product's own
+      thesis rendered as geography. Same stars, no pictures.
+    </p>
+    <div class="frame" id="frameB"></div>
+
+    <div class="notes">
+      <h3>Open questions for the next round (after you look)</h3>
+      <ul>
+        <li><b>Hover</b> — planet: name + constellation + degree-in-constellation tooltip? star: name + magnitude? constellation territory: highlight + name?</li>
+        <li><b>Click</b> — select and link to the positions-table row (the wheel's row↔wheel pattern)? or modal with detail?</li>
+        <li><b>Pan</b> — full 360° wrap: drag to pan left/right (manual drag ≠ automatic motion — confirm this is acceptable)? edge arrows? scrollbar?</li>
+        <li><b>Sun style</b> — golden/stronger glow as mocked, or uniform like the rest?</li>
+        <li><b>Where it lives</b> — new tab next to Positions/Ingresses/Provenance? toggle beside the wheel? below?</li>
+        <li><b>Print</b> — include in print/PDF (§7.8) or <code>data-print="hide"</code>?</li>
+      </ul>
+
+      <h3>Style tokens (from the mockup → tailwind palette)</h3>
+      <ul>
+        <li>bg <code>#04070f</code> (night-950) · panel <code>#0a1120</code> · ecliptic + territories <code>gold</code> · off-plane figures dim blue</li>
+        <li><b>Planet color = tinted disc + glow (accepted 2026-12-31):</b> hue = curated apparent-color constant per body (Venus <code>#fff4d6</code>, Mars <code>#e8703a</code>, Jupiter <code>#f5e6c8</code>, Saturn <code>#ecd9a0</code>, Uranus <code>#a8e6e0</code>, Neptune <code>#7aa8ff</code>, Mercury <code>#9ca3af</code>, Moon <code>#e2e8f0</code>); glow radius = albedo-scaled and deliberately thin (<code>7 + albedo·9</code>, depth only — Venus 0.69 ≈ 13px, Mercury 0.14 ≈ 8px; published geometric albedo), **Moon exempt: fixed 16px** (satellite, not a planet — owner decision, detached from albedo so it doesn't vanish); labels inherit body tint. Stars use the same glow technique (tinted halo + blur), radius by magnitude. No textures (rejected: invisible at 7px, asset drift). Sun stays golden/larger.</li>
+        <li>Star radius by magnitude (bigger = brighter); magnitude legend bottom-right</li>
+        <li>Constellation labels: letterspaced small caps, gold for the 13, slate for the rest</li>
+      </ul>
+
+      <h3>Honesty notes (accuracy doctrine)</h3>
+      <ul>
+        <li><b>Moon label</b> (approved): <i>"Moon shown from geocentric position — may differ up to ~1° in altitude from the naked-eye view."</i> — appears as an on-image footnote + provenance entry.</li>
+        <li><b>Star provenance</b> (approved): production candidates — Yale Bright Star Catalog subset (magnitude ≤ 5.0 ≈ 400–500 stars), vendored CSV beside <code>chiron.csv</code> with <code>SHA256SUMS</code> + LICENSE, name + magnitude per star, listed in Provenance.</li>
+        <li>Planets: real DE440 positions (arcsecond-true) — same engine as the wheel. Mockup dots are placed by hand.</li>
+      </ul>
+    </div>
+
+    <script>
+      // ---- data (illustrative) -------------------------------------------------
+      const LON0 = 50, LON1 = 190, LAT0 = 40;          // window: lon 50..190, lat +40..-40
+      const W = 1400, H = 800, PX = W / (LON1 - LON0);  // 10 px/deg
+      const x = (lon) => (lon - LON0) * PX;
+      const y = (lat) => (LAT0 - lat) * PX;
+
+      const stars = [
+        // [name, lon, lat, mag]  (illustrative placement)
+        ['Aldebaran', 60.5, 5.4, 0.85], ['Elnath', 81.0, 19.0, 1.65],
+        ['Zeta Tau', 69.0, -5.6, 3.0], ['Gamma Tau', 66.5, 0.3, 3.5],
+        ['h1 Tau', 62.8, 3.2, 4.4], ['h2 Tau', 64.0, 5.8, 4.5], ['h3 Tau', 65.5, 3.4, 4.3],
+        ['Rigel', 76.5, -16.1, 0.15], ['Bellatrix', 81.3, 6.4, 1.64],
+        ['Mintaka', 82.5, -0.3, 2.23], ['Alnilam', 83.6, -1.2, 1.69], ['Alnitak', 84.7, -2.0, 1.77],
+        ['Betelgeuse', 88.8, 16.4, 0.5], ['Saiph', 95.5, -15.5, 2.07],
+        ['Meissa', 87.0, 7.0, 3.4],
+        ['Alhena', 97.0, 5.2, 1.9], ['Mu Gem', 93.7, 14.0, 2.9],
+        ['g1 Gem', 108.0, 9.5, 4.6], ['g2 Gem', 110.0, 3.0, 4.5],
+        ['Castor', 113.3, 2.4, 1.6], ['Pollux', 114.5, 6.4, 1.1],
+        ['Procyon', 114.8, 13.4, 0.34],
+        ['Beta Cnc', 119.0, 7.0, 3.5], ['Gamma Cnc', 124.5, 7.5, 4.7],
+        ['Delta Cnc', 124.0, -2.0, 3.9], ['Alpha Cnc', 128.5, -4.0, 4.3],
+        ['Regulus', 148.0, 0.5, 1.35], ['Algieba', 146.0, 13.0, 2.08],
+        ['Rasalas', 141.0, 12.0, 3.9], ['Zeta Leo', 152.0, 6.5, 3.4],
+        ['Zosma', 158.0, 10.0, 2.56], ['Chertan', 156.5, -3.0, 3.3],
+        ['Denebola', 178.0, 5.3, 2.14], ['Alphard', 148.5, -13.5, 1.98],
+        ['p1 Vir', 186.0, -3.0, 4.4],
+      ];
+
+      const figs = {
+        Orion: [
+          [[87, 7], [81.3, 6.4]], [[87, 7], [88.8, 16.4]], [[81.3, 6.4], [88.8, 16.4]],
+          [[81.3, 6.4], [82.5, -0.3]], [[88.8, 16.4], [84.7, -2.0]],
+          [[82.5, -0.3], [83.6, -1.2]], [[83.6, -1.2], [84.7, -2.0]],
+          [[82.5, -0.3], [76.5, -16.1]], [[84.7, -2.0], [95.5, -15.5]],
+        ],
+        Taurus: [
+          [[81, 19], [60.5, 5.4]], [[60.5, 5.4], [62.8, 3.2]], [[62.8, 3.2], [66.5, 0.3]],
+          [[64, 5.8], [65.5, 3.4]], [[65.5, 3.4], [66.5, 0.3]], [[66.5, 0.3], [69, -5.6]],
+        ],
+        Gemini: [
+          [[113.3, 2.4], [108, 9.5]], [[108, 9.5], [97, 5.2]],
+          [[114.5, 6.4], [110, 3.0]], [[110, 3.0], [97, 5.2]],
+          [[93.7, 14], [97, 5.2]],
+        ],
+        Cancer: [[[119, 7], [124, -2]], [[124.5, 7.5], [124, -2]], [[124, -2], [128.5, -4]]],
+        Leo: [
+          [[141, 12], [146, 13]], [[146, 13], [152, 6.5]], [[152, 6.5], [148, 0.5]],
+          [[146, 13], [158, 10]], [[158, 10], [178, 5.3]], [[158, 10], [156.5, -3]],
+          [[156.5, -3], [148, 0.5]],
+        ],
+      };
+
+      // zodiac territories tile the ecliptic: [name, lonStart, lonEnd]
+      const zodiac = [
+        ['ARIES', 45, 53.3], ['TAURUS', 53.3, 90], ['GEMINI', 90, 117.9],
+        ['CANCER', 117.9, 137.9], ['LEO', 137.9, 173.7], ['VIRGO', 173.7, 195],
+      ];
+      const dividers = [53.3, 90, 117.9, 137.9, 173.7];
+
+      // [name, lon, lat, tint, albedo] — hue = curated apparent-color constant
+      // (astronomy convention; provenance in notes), glow strength = geometric
+      // albedo (real published values: Venus 0.69 … Mercury/Moon 0.14).
+      const planets = [
+        ['Venus', 72.0, -3.4, '#fff4d6', 0.69],
+        ['Mercury', 101.5, 1.8, '#9ca3af', 0.14],
+        ['Sun', 95.5, 0.0, '#e8b84b', 1.0],
+        ['Moon', 100.8, 4.7, '#e2e8f0', 0.14],
+        ['Mars', 108.5, 2.1, '#e8703a', 0.25],
+        ['Jupiter', 128.0, 1.5, '#f5e6c8', 0.54],
+        ['Saturn', 137.0, -1.8, '#ecd9a0', 0.50],
+        ['Uranus', 165.0, -0.7, '#a8e6e0', 0.30],
+        ['Neptune', 174.5, 0.9, '#7aa8ff', 0.29],
+      ];
+
+      // ---- rendering -----------------------------------------------------------
+      const SVGNS = 'http://www.w3.org/2000/svg';
+      const el = (n, a = {}) => {
+        const e = document.createElementNS(SVGNS, n);
+        for (const k in a) e.setAttribute(k, a[k]);
+        return e;
+      };
+      const magR = (m) => Math.max(1.6, (6.5 - m) * 1.55 + 1.2);
+
+      function build(variant) {
+        const svg = el('svg', { viewBox: `0 0 ${W} ${H + 64}`, width: '100%' });
+        const defs = el('defs');
+        defs.innerHTML = `
+          <radialGradient id="sun-${variant}">
+            <stop offset="0%" stop-color="#fff7e0"/>
+            <stop offset="30%" stop-color="#e8b84b"/>
+            <stop offset="70%" stop-color="rgba(232,184,75,0.35)"/>
+            <stop offset="100%" stop-color="rgba(232,184,75,0)"/>
+          </radialGradient>
+          <filter id="soft-${variant}" x="-80%" y="-80%" width="260%" height="260%">
+            <feGaussianBlur stdDeviation="4"/>
+          </filter>`;
+        svg.appendChild(defs);
+
+        // background
+        svg.appendChild(el('rect', { x: 0, y: 0, width: W, height: H, fill: '#04070f' }));
+
+        // --- variant B: zodiac territory bands
+        if (variant === 'B') {
+          for (const [name, a, b] of zodiac) {
+            const xa = Math.max(0, x(a)), xb = Math.min(W, x(b));
+            if (xb <= 0 || xa >= W) continue;
+            svg.appendChild(el('rect', {
+              x: xa, y: 0, width: xb - xa, height: H,
+              fill: 'rgba(232,184,75,0.055)',
+            }));
+            const t = el('text', {
+              x: (xa + xb) / 2, y: 34, fill: '#e8b84b', 'text-anchor': 'middle',
+              'font-size': 15, 'letter-spacing': '0.35em', 'font-weight': 600,
+              opacity: 0.85,
+            });
+            t.textContent = name;
+            if (xb - xa > 40 && xa >= 0 && xb <= W) svg.appendChild(t);
+          }
+          for (const d of dividers) {
+            if (d <= LON0 || d >= LON1) continue;
+            svg.appendChild(el('line', {
+              x1: x(d), y1: 0, x2: x(d), y2: H,
+              stroke: 'rgba(232,184,75,0.35)', 'stroke-width': 1, 'stroke-dasharray': '2 6',
+            }));
+          }
+        } else {
+          // variant A: constellation name labels only (dim)
+          for (const [name, a, b] of zodiac) {
+            const mid = (Math.max(a, LON0) + Math.min(b, LON1)) / 2;
+            if (b <= LON0 || a >= LON1) continue;
+            const t = el('text', {
+              x: x(mid), y: 34, fill: '#94a3b8', 'text-anchor': 'middle',
+              'font-size': 13, 'letter-spacing': '0.3em',
+            });
+            t.textContent = name;
+            svg.appendChild(t);
+          }
+        }
+
+        // off-plane labels (both variants)
+        const offLabels = [['ORION', 86, 33, 'rgba(148,163,184,0.55)'],
+                          ['CANIS MINOR', 114.8, 22, 'rgba(148,163,184,0.45)'],
+                          ['HYDRA', 150, -26, 'rgba(148,163,184,0.4)']];
+        for (const [n, lon, lat, c] of offLabels) {
+          const t = el('text', { x: x(lon), y: y(lat), fill: c, 'text-anchor': 'middle',
+                                 'font-size': 11.5, 'letter-spacing': '0.25em' });
+          t.textContent = n;
+          svg.appendChild(t);
+        }
+
+        // --- ecliptic centerline (the plane)
+        svg.appendChild(el('line', {
+          x1: 0, y1: y(0), x2: W, y2: y(0),
+          stroke: '#e8b84b', 'stroke-width': 1.2, 'stroke-dasharray': '10 8', opacity: 0.55,
+        }));
+        const ecl = el('text', { x: W - 12, y: y(0) - 10, fill: '#e8b84b',
+                                 'text-anchor': 'end', 'font-size': 12,
+                                 'letter-spacing': '0.2em', opacity: 0.8 });
+        ecl.textContent = 'ECLIPTIC · THE SOLAR PLANE';
+        svg.appendChild(ecl);
+
+        // --- figures
+        const figColor = variant === 'A' ? '#7dd3fc' : 'rgba(125,211,252,0.5)';
+        const zodiacFigs = new Set(['Taurus', 'Gemini', 'Cancer', 'Leo']);
+        for (const [name, segs] of Object.entries(figs)) {
+          const dim = variant === 'B' && !zodiacFigs.has(name);
+          for (const [[a, b], [c, d]] of segs) {
+            svg.appendChild(el('line', {
+              x1: x(a), y1: y(b), x2: x(c), y2: y(d),
+              stroke: dim ? 'rgba(125,211,252,0.22)' : figColor,
+              'stroke-width': dim ? 0.8 : 1.1, 'stroke-linecap': 'round',
+            }));
+          }
+        }
+
+        // --- stars (planet-style glow: tinted halo + blur, radius by magnitude)
+        const starGlow = el('radialGradient', { id: `starGlow-${variant}` });
+        starGlow.append(
+          el('stop', { offset: '0%', 'stop-color': '#dbeafe', 'stop-opacity': '0.9' }),
+          el('stop', { offset: '45%', 'stop-color': '#bfdbfe', 'stop-opacity': '0.35' }),
+          el('stop', { offset: '100%', 'stop-color': '#93c5fd', 'stop-opacity': '0' }),
+        );
+        defs.appendChild(starGlow);
+        for (const [name, lon, lat, m] of stars) {
+          const r = magR(m);
+          const g = el('g');
+          // glow radius (halved per owner): mag 0 → ~17px, mag 4.5 → ~10px
+          const glowR = r * 1.7 + 4;
+          g.appendChild(el('circle', { cx: x(lon), cy: y(lat), r: glowR,
+                                       fill: `url(#starGlow-${variant})`,
+                                       filter: `url(#soft-${variant})` }));
+          g.appendChild(el('circle', { cx: x(lon), cy: y(lat), r, fill: '#f8fafc' }));
+          const t = el('title');
+          t.textContent = `${name} · mag ${m.toFixed(2)}`;
+          g.appendChild(t);
+          svg.appendChild(g);
+        }
+
+        // --- planets (Sun special; others tinted + albedo-scaled glow)
+        for (const [name, lon, lat, tint, albedo] of planets) {
+          const g = el('g');
+          const cx = x(lon), cy = y(lat);
+          if (name === 'Sun') {
+            g.appendChild(el('circle', { cx, cy, r: 34, fill: `url(#sun-${variant})`,
+                                         filter: `url(#soft-${variant})` }));
+            g.appendChild(el('circle', { cx, cy, r: 11, fill: '#fff7e0' }));
+          } else {
+            // glow radius = 7 + albedo * 9 → Venus (0.69) ≈ 13px, Mercury (0.14) ≈ 8px
+            // (thin, depth-only — the tinted disc carries the identity now).
+            // Moon: fixed 16px — it's a sky object of its own kind (satellite,
+            // not a planet); albedo 0.14 made it vanish, owner wants it detached.
+            const glowR = name === 'Moon' ? 16 : 7 + albedo * 9;
+            const halo = el('radialGradient', { id: `halo-${name}-${variant}` });
+            const s0 = el('stop', { offset: '0%', 'stop-color': tint, 'stop-opacity': '0.95' });
+            const s1 = el('stop', { offset: '40%', 'stop-color': tint, 'stop-opacity': '0.4' });
+            const s2 = el('stop', { offset: '100%', 'stop-color': tint, 'stop-opacity': '0' });
+            halo.append(s0, s1, s2);
+            defs.appendChild(halo);
+            g.appendChild(el('circle', { cx, cy, r: glowR, fill: `url(#halo-${name}-${variant})`,
+                                         filter: `url(#soft-${variant})` }));
+            g.appendChild(el('circle', { cx, cy, r: 7, fill: tint }));
+            // bright core so the disc still reads at small sizes
+            g.appendChild(el('circle', { cx: cx - 1.5, cy: cy - 1.5, r: 2.4,
+                                         fill: '#ffffff', opacity: 0.85 }));
+          }
+          const t = el('text', {
+            x: cx, y: cy + 34, fill: name === 'Sun' ? '#e8b84b' : tint,
+            'text-anchor': 'middle', 'font-size': 13, 'font-weight': 600,
+          });
+          t.textContent = name;
+          g.appendChild(t);
+          const tt = el('title');
+          tt.textContent = `${name} — illustrative position · apparent color ${tint} · albedo ${albedo.toFixed(2)}`;
+          g.appendChild(tt);
+          svg.appendChild(g);
+        }
+
+        // --- axes
+        for (let lon = 60; lon <= 180; lon += 30) {
+          const t = el('text', { x: x(lon), y: H + 22, fill: '#475569',
+                                 'text-anchor': 'middle', 'font-size': 11 });
+          t.textContent = `${lon}°`;
+          svg.appendChild(t);
+        }
+        const ax = el('text', { x: W / 2, y: H + 46, fill: '#475569',
+                                'text-anchor': 'middle', 'font-size': 11,
+                                'letter-spacing': '0.15em' });
+        ax.textContent = 'ECLIPTIC LONGITUDE →';
+        svg.appendChild(ax);
+        for (const [lat, lbl] of [[30, '+30°'], [0, '0°'], [-30, '−30°']]) {
+          const t = el('text', { x: 8, y: y(lat) - 6, fill: '#475569', 'font-size': 11 });
+          t.textContent = lbl;
+          svg.appendChild(t);
+        }
+
+        // --- moon footnote
+        const fn = el('text', { x: 12, y: H - 12, fill: '#64748b', 'font-size': 11,
+                                'font-style': 'italic' });
+        fn.textContent = 'Moon shown from geocentric position — may differ up to ~1° in altitude from the naked-eye view.';
+        svg.appendChild(fn);
+
+        return svg;
+      }
+
+      document.getElementById('frameA').appendChild(build('A'));
+      document.getElementById('frameB').appendChild(build('B'));
+    </script>
+  </body>
+</html>

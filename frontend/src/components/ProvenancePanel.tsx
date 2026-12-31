@@ -16,6 +16,7 @@ import {
   formatUtcOffset,
   formatYear,
 } from '../lib/format';
+import { BODY_ALBEDOS, BODY_ALBEDO_DOC_ORDER } from '../sky/bodyStyle';
 import { ASPECT_ORDER } from '../wheel/aspects';
 
 interface ProvenancePanelProps {
@@ -80,6 +81,13 @@ export function ProvenancePanel({
   const flagsText = birthFlags.length > 0 ? birthFlags.join(' · ') : t('provenance.flagsNone');
 
   const orbs = chart?.meta.aspect_orbs ?? null;
+  const albedoList = BODY_ALBEDO_DOC_ORDER.map(
+    (name) =>
+      `${t(`bodies.${name}`)} ${formatNumber(BODY_ALBEDOS[name], locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 3,
+      })}`,
+  ).join(' · ');
 
   return (
     <div className="space-y-4">
@@ -203,6 +211,46 @@ export function ProvenancePanel({
             </Row>
           </dl>
         )}
+      </section>
+
+      {/* Sky strip: star catalog provenance + tint/albedo + Moon honesty note */}
+      <section
+        data-testid="prov-sky"
+        aria-labelledby="prov-sky-heading"
+        className="rounded-xl border border-night-700 bg-night-900/50 p-3"
+      >
+        <h4 id="prov-sky-heading" className="mb-2 text-sm font-semibold text-night-100">
+          {t('provenance.skyHeading')}
+        </h4>
+        {chart?.sky ? (
+          <dl className="space-y-2">
+            <Row label={t('provenance.skyStars')}>
+              <span className="text-xs">{chart.sky.star_catalog_source}</span>
+            </Row>
+            <Row label={t('provenance.skyFrame')}>
+              <span className="font-mono text-xs">{chart.sky.star_catalog_frame}</span>
+              <Note>{t('provenance.skyFrameNote')}</Note>
+            </Row>
+            <Row label={t('provenance.skyMagnitudeLimit')}>
+              <span className="font-mono text-xs">
+                {formatNumber(chart.sky.star_catalog_magnitude_limit, locale, {
+                  maximumFractionDigits: 1,
+                })}
+              </span>
+            </Row>
+          </dl>
+        ) : chart ? (
+          <p className="text-xs text-night-300">{t('provenance.skyStarsUnavailable')}</p>
+        ) : null}
+        <dl className="mt-2 space-y-2">
+          <Row label={t('provenance.skyStyle')}>
+            <span className="font-mono text-[11px]">{albedoList}</span>
+            <Note>{t('provenance.skyStyleNote')}</Note>
+          </Row>
+          <Row label={t('provenance.skyMoonPosition')}>
+            <span className="text-xs">{t('sky.moonFootnote')}</span>
+          </Row>
+        </dl>
       </section>
 
       {/* Reference responses */}

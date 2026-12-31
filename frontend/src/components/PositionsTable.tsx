@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import type { KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { BodyName, ChartResponse } from '../api/types';
+import type { BodyName, ChartResponse, EclipticConstellation } from '../api/types';
 import { intlLocale } from '../i18n';
 import {
   formatDegreeInSector,
@@ -22,6 +22,8 @@ interface PositionsTableProps {
   chart: ChartResponse;
   activeBody: BodyName | null;
   selectedBody: BodyName | null;
+  /** Persistent constellation selection shared with the wheel and sky strip (§7.14-5). */
+  selectedConstellation: EclipticConstellation | null;
   onBodyHover: (body: BodyName | null) => void;
   onBodySelect: (body: BodyName) => void;
 }
@@ -36,6 +38,7 @@ export function PositionsTable({
   chart,
   activeBody,
   selectedBody,
+  selectedConstellation,
   onBodyHover,
   onBodySelect,
 }: PositionsTableProps) {
@@ -132,17 +135,23 @@ export function PositionsTable({
                 sectorConstellation === null ? null : labelFor(sectorConstellation);
               const differs =
                 sectorConstellation !== null && sectorConstellation !== body.constellation;
+              const inSelectedConstellation =
+                selectedConstellation !== null && body.constellation === selectedConstellation;
               const rowTone = isActive
                 ? isSelected
                   ? 'bg-gold-500/20'
                   : 'bg-gold-500/10'
-                : 'hover:bg-night-800/60';
+                : inSelectedConstellation
+                  ? 'bg-gold-500/15'
+                  : 'hover:bg-night-800/60';
               return (
                 <tr
                   key={body.name}
                   data-testid={`position-row-${body.name}`}
                   data-active={isActive ? 'true' : 'false'}
                   data-selected={isSelected ? 'true' : 'false'}
+                  data-constellation-selected={inSelectedConstellation ? 'true' : 'false'}
+                  data-selectable="true"
                   tabIndex={0}
                   onMouseEnter={() => onBodyHover(body.name)}
                   onMouseLeave={() => onBodyHover(null)}

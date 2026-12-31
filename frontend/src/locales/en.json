@@ -127,6 +127,24 @@
     "placeholder": "The chart wheel appears here once a chart is computed.",
     "regionLabel": "Chart wheel and reading aids"
   },
+  "sky": {
+    "heading": "The sky that night",
+    "hint": "Drag horizontally to pan across the full 360° ecliptic. The dashed gold centerline is the plane of the solar system.",
+    "placeholder": "The sky strip appears here once a chart is computed.",
+    "ariaLabel": "Sky strip for {{date}}: the ecliptic as the solar plane, 13 constellation territories, and {{bodies}} bodies.",
+    "eclipticLabel": "ECLIPTIC · THE SOLAR PLANE",
+    "longitudeAxis": "ECLIPTIC LONGITUDE →",
+    "moonFootnote": "Moon shown from geocentric position — may differ up to ~1° in altitude from the naked-eye view.",
+    "bodyAria": "{{body}} at longitude {{longitude}}°, true constellation {{constellation}}, {{degree}} into it",
+    "bandAria": "{{constellation}} territory: {{span}}° wide, starting at {{start}}°",
+    "tooltip": {
+      "hr": "HR {{id}}",
+      "magnitude": "Magnitude {{magnitude}}",
+      "starTitle": "{{name}} · mag {{magnitude}}",
+      "constellation": "Constellation",
+      "degree": "Degree in constellation"
+    }
+  },
   "tabs": {
     "label": "Chart data",
     "positions": "Positions",
@@ -213,6 +231,15 @@
     "boundaryFrameNote": "Boundaries are fixed in the B1875 equatorial frame; body positions are precessed into B1875 before classification. Longitudes above are always of date — this frame never appears in longitude fields.",
     "boundarySource": "Source",
     "boundaryUnavailable": "Boundary dataset metadata unavailable — the reference request failed.",
+    "skyHeading": "Sky strip",
+    "skyStars": "Star catalog",
+    "skyStarsUnavailable": "Star catalog data is absent from this response; the strip renders without stars.",
+    "skyFrame": "Catalog frame (input)",
+    "skyFrameNote": "Vendored stars carry J2000 equatorial positions; the backend precesses them to the ecliptic of date at the chart's birth instant. The returned star longitudes and latitudes are already in meta.frame.",
+    "skyMagnitudeLimit": "Magnitude limit",
+    "skyStyle": "Body tint and glow",
+    "skyStyleNote": "Hue = curated apparent-color constants per body; glow radius = 7 + geometric albedo · 9 px, thin by design. Moon is exempt with a fixed 16 px glow; the Sun uses a special golden gradient. Albedos are published geometric values.",
+    "skyMoonPosition": "Moon position",
     "referenceHeading": "Reference responses",
     "referenceNote": "Multi-instant and static responses evaluate ΔT at their computed_at instant; each ingress row carries its own authoritative ΔT.",
     "capabilitiesMeta": "Capabilities document",

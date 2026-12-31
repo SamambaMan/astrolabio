@@ -128,6 +128,17 @@ def _default_timescale() -> Timescale:
     return load.timescale()
 
 
+def equatorial_to_ecliptic_of_date_matrix(t: Time) -> np.ndarray:
+    """Rotation matrix from ICRS equatorial vectors to the true ecliptic of date.
+
+    Skyfield's ``build_ecliptic_matrix`` composes the IAU 2006 precession
+    matrix, nutation, the ICRS→J2000 frame bias and the true obliquity of
+    date — the same frame used by the apparent body positions and
+    ``meta.frame = ecliptic_of_date`` (SPEC §3.1, §3.2).
+    """
+    return np.asarray(build_ecliptic_matrix(t))
+
+
 @lru_cache(maxsize=4)
 def _load_kernel(path: str) -> SpiceKernel:
     return SpiceKernel(path)
@@ -253,7 +264,7 @@ class Ephemeris:
         r = moon_state.position.km - earth_state.position.km
         v = moon_state.velocity.km_per_s - earth_state.velocity.km_per_s
         # Equatorial (ICRS) -> true ecliptic of date.
-        rotation = build_ecliptic_matrix(t)
+        rotation = equatorial_to_ecliptic_of_date_matrix(t)
         r_ecl = rotation @ r
         v_ecl = rotation @ v
         h = np.cross(r_ecl, v_ecl)

@@ -30,6 +30,8 @@ export type HouseCusp = Schemas['HouseCusp'];
 export type Aspect = Schemas['Aspect'];
 export type Dignity = Schemas['Dignity'];
 export type ConstellationSector = Schemas['ConstellationSector'];
+export type StarPosition = Schemas['StarPosition'];
+export type SkyBlock = Schemas['SkyBlock'];
 export type ChartResponse = Schemas['ChartResponse'];
 
 export type IngressEntry = Schemas['IngressEntry'];

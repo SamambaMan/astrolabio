@@ -38,6 +38,7 @@ from astrolabio.model import (
     EclipticPosition,
     HouseSystem,
 )
+from astrolabio.stars import SkyStar, StarCatalog, load_star_catalog, rotate_catalog
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,7 @@ class ChartResult:
     aspects: tuple[AspectHit, ...]
     dignities: tuple[DignityResult, ...]
     constellation_sectors: tuple[ChartSector, ...]
+    stars: tuple[SkyStar, ...]
     delta_t: float
     computed_at: datetime
 
@@ -97,6 +99,7 @@ class ChartCalculator:
         catalog: BoundaryCatalog | None = None,
         chiron_table: ChironTable | None = None,
         ingress_calculator: IngressCalculator | None = None,
+        star_catalog: StarCatalog | None = None,
     ) -> None:
         self._ephemeris = ephemeris
         self._catalog = catalog if catalog is not None else load_catalog()
@@ -106,6 +109,7 @@ class ChartCalculator:
             if ingress_calculator is not None
             else IngressCalculator(ephemeris, self._catalog)
         )
+        self._stars = star_catalog if star_catalog is not None else load_star_catalog()
 
     @property
     def ephemeris(self) -> Ephemeris:
@@ -122,6 +126,10 @@ class ChartCalculator:
     @property
     def ingress_calculator(self) -> IngressCalculator:
         return self._ingress
+
+    @property
+    def star_catalog(self) -> StarCatalog:
+        return self._stars
 
     # ------------------------------------------------------------- sectors
 
@@ -284,6 +292,7 @@ class ChartCalculator:
         )
         aspects = tuple(compute_aspects(participants))
         dignities = tuple(dignity_for(body.name, body.constellation) for body in bodies)
+        stars = rotate_catalog(self._stars, t)
 
         return ChartResult(
             birth=birth,
@@ -295,6 +304,7 @@ class ChartCalculator:
             aspects=aspects,
             dignities=dignities,
             constellation_sectors=sectors,
+            stars=stars,
             delta_t=self._ephemeris.delta_t(t),
             computed_at=now,
         )
