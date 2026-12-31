@@ -90,6 +90,30 @@ export function projectX(longitude: number, pan: number): number {
   return relativeLongitude(longitude, pan) * SKY_PIXELS_PER_DEGREE;
 }
 
+export interface ProjectedSegmentX {
+  x1: number;
+  x2: number;
+}
+
+/**
+ * Project both endpoints of a figure segment so the pair unwraps together
+ * (SPEC §7.14-13b): endpoint 1 uses the signed relative offset from `pan`,
+ * endpoint 2 is placed at endpoint 1 plus the segment's shortest angular delta
+ * (`relativeLongitude(to, from)` ∈ (−180, 180]). A short segment can therefore
+ * never have its endpoints wrapped independently to opposite canvas sides and
+ * draw a false full-width line; it keeps its true angular length and is clipped
+ * by the viewport clip path.
+ */
+export function projectSegmentX(
+  fromLongitude: number,
+  toLongitude: number,
+  pan: number,
+): ProjectedSegmentX {
+  const x1 = projectX(fromLongitude, pan);
+  const delta = relativeLongitude(toLongitude, fromLongitude);
+  return { x1, x2: x1 + delta * SKY_PIXELS_PER_DEGREE };
+}
+
 /** True when the longitude falls inside the visible window [pan, pan + window]. */
 export function isLongitudeVisible(
   longitude: number,

@@ -7,6 +7,7 @@ import {
   FIGURE_LINE_COLOR,
   FIGURE_LINE_WIDTH,
   ZODIAC_LINES,
+  collectFigureEndpointStars,
   resolveZodiacFigures,
   warnUnresolvedFigures,
   type FigureStarKey,
@@ -207,6 +208,35 @@ describe('sky strip zodiac stick figures (SPEC §7.14-2 amended)', () => {
       expect(resolution.figures.every((figure) => figure.segments.length === 0)).toBe(true);
       expect(resolution.unresolved.length).toBeGreaterThan(0);
     }
+  });
+
+  it('collects only resolved figure-endpoint stars, deduped, dropping field stars (SPEC §7.14-13a)', () => {
+    const fieldStar: StarPosition = {
+      catalog_id: 9999,
+      name: 'Sirius',
+      magnitude: -1.46,
+      longitude: 104.08,
+      latitude: -39.58,
+    };
+    const stars = [...allNamedStars(), fieldStar];
+    const resolution = resolveZodiacFigures(stars);
+    const endpoints = collectFigureEndpointStars(resolution.figures);
+    const ids = endpoints.map((star) => star.catalog_id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).not.toContain(9999);
+    expect(endpoints.every((star) => star.name !== 'Sirius')).toBe(true);
+    // Shared endpoints (e.g. Sharatan anchors both Aries segments) appear once.
+    expect(endpoints.filter((star) => star.name === 'Sharatan')).toHaveLength(1);
+    expect(endpoints.length).toBe(stars.length - 1);
+
+    // Unresolved segments contribute no endpoints: without Sharatan, both Aries
+    // segments drop, so Mesarthim is no longer a figure endpoint.
+    const mesarthim = stars.find((star) => star.name === 'Mesarthim');
+    expect(mesarthim).toBeDefined();
+    const partial = resolveZodiacFigures(stars.filter((star) => star.name !== 'Sharatan'));
+    const partialIds = collectFigureEndpointStars(partial.figures).map((star) => star.catalog_id);
+    expect(partialIds).not.toContain(mesarthim?.catalog_id);
+    expect(partialIds).not.toContain(9999);
   });
 
   it('warns only in dev, without touching console in production or when nothing dropped', () => {

@@ -2,7 +2,11 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChartResponse } from '../api/types';
 import { MOCK_DEFAULT_BIRTH, mockChart } from '../api/mocks';
-import { BODY_HIT_RADIUS, DRAG_SUPPRESS_THRESHOLD_PX } from '../sky/geometry';
+import {
+  BODY_HIT_RADIUS,
+  DRAG_SUPPRESS_THRESHOLD_PX,
+  SKY_PIXELS_PER_DEGREE,
+} from '../sky/geometry';
 import { FIGURE_HIT_STROKE_WIDTH, FIGURE_LINE_COLOR, FIGURE_LINE_WIDTH } from '../sky/zodiacLines';
 import { SkyStrip } from './SkyStrip';
 
@@ -92,40 +96,70 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     );
   });
 
-  it('draws stars with magnitude radius/glow and hover tooltip (name or HR fallback + magnitude)', () => {
+  it('draws only figure-endpoint stars with magnitude radius/glow and hover tooltip (name or HR fallback)', () => {
     renderStrip();
 
-    // Fixture stars in the 0–140° window: Sirius, Betelgeuse, Aldebaran.
-    const sirius = screen.getByTestId('sky-star-2491');
-    const siriusCircles = sirius.querySelectorAll('circle');
-    expect(siriusCircles).toHaveLength(2);
-    expect(Number(siriusCircles[0]?.getAttribute('r'))).toBeCloseTo(13.538 * 1.7 + 4, 3);
-    expect(Number(siriusCircles[1]?.getAttribute('r'))).toBeCloseTo(13.538, 3);
-    expect(sirius).toHaveTextContent('Sirius · mag -1.46');
-    // Stars outside the latitude/longitude window are not rendered.
+    // Hamal is an Aries figure endpoint inside the 0–140° window.
+    const hamal = screen.getByTestId('sky-star-617');
+    const hamalCircles = hamal.querySelectorAll('circle');
+    expect(hamalCircles).toHaveLength(2);
+    const expectedRadius = (6.5 - 2.0) * 1.55 + 1.2;
+    expect(Number(hamalCircles[0]?.getAttribute('r'))).toBeCloseTo(expectedRadius * 1.7 + 4, 3);
+    expect(Number(hamalCircles[1]?.getAttribute('r'))).toBeCloseTo(expectedRadius, 3);
+    expect(hamal).toHaveTextContent('Hamal · mag 2.00');
+    // Figure endpoint outside the longitude window is not rendered.
     expect(screen.queryByTestId('sky-star-5056')).not.toBeInTheDocument();
 
-    fireEvent.mouseEnter(sirius);
+    fireEvent.mouseEnter(hamal);
     const tooltip = screen.getByTestId('sky-tooltip-star');
-    expect(tooltip).toHaveTextContent('Sirius');
+    expect(tooltip).toHaveTextContent('Hamal');
     expect(tooltip).toHaveTextContent('Magnitude');
-    expect(tooltip.textContent).toContain('1.46');
-    fireEvent.mouseLeave(sirius);
+    expect(tooltip.textContent).toContain('2.00');
+    fireEvent.mouseLeave(hamal);
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
 
-    // A null name falls back to the HR catalog id.
+    // A null-named star that is a figure endpoint falls back to the HR catalog id.
+    // Taurus segment Aldebaran → Prima Hyadum (unnamed HR 1346).
     const unnamedChart: ChartResponse = {
       ...chart,
       sky: {
         ...(chart.sky as NonNullable<ChartResponse['sky']>),
-        stars: [{ catalog_id: 4242, name: null, magnitude: 2.5, longitude: 20, latitude: 0 }],
+        stars: [
+          {
+            catalog_id: 1457,
+            name: 'Aldebaran',
+            magnitude: 0.85,
+            longitude: 69.79,
+            latitude: -5.47,
+          },
+          { catalog_id: 1346, name: null, magnitude: 2.5, longitude: 20, latitude: 0 },
+        ],
       },
     };
     renderStrip({ chart: unnamedChart });
-    const unnamed = screen.getByTestId('sky-star-4242');
+    const unnamed = screen.getByTestId('sky-star-1346');
     fireEvent.mouseEnter(unnamed);
-    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('HR 4242');
+    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('HR 1346');
     expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('2.50');
+  });
+
+  it('drops field stars not used by any resolved figure segment (SPEC §7.14-13a)', () => {
+    renderStrip();
+
+    // Sirius, Betelgeuse, Aldebaran and unnamed HR 7001 all sit inside the
+    // visible window, but none is an endpoint of a resolved figure segment.
+    for (const id of [2491, 2061, 1457, 7001]) {
+      expect(screen.queryByTestId(`sky-star-${id}`)).not.toBeInTheDocument();
+    }
+    const renderedStarIds = Array.from(
+      screen.getByTestId('sky-stars').querySelectorAll('[data-testid^="sky-star-"]'),
+    ).map((node) => Number(node.getAttribute('data-testid')?.replace('sky-star-', '')));
+    expect(renderedStarIds.length).toBeGreaterThan(0);
+    for (const id of renderedStarIds) {
+      expect([
+        617, 553, 546, 2990, 2891, 2421, 2777, 1879, 3982, 4057, 4357, 4534, 4359, 3905,
+      ]).toContain(id);
+    }
   });
 
   it('draws bodies with curated tints, albedo glow, Moon fixed glow and hover tooltips', () => {
@@ -203,6 +237,43 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(svg).toHaveAttribute('data-pan', '350.00');
     // Dragging is not a click: selection callbacks must not fire.
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+  });
+
+  it('keeps a short figure segment at its true length when the pan puts its endpoints across the ±180° wrap (SPEC §7.14-13b)', () => {
+    renderStrip();
+    const svg = screen.getByTestId('sky-strip');
+    // Aries segment Mesarthim (λ 29.8) → Sharatan (λ 31.6): true 1.8° = 18 px.
+    // pan = 210.8 puts Mesarthim at relative +179° and Sharatan at −179.2°:
+    // independent endpoint wrapping flings them to opposite canvas sides.
+    fireEvent.pointerDown(svg, { pointerId: 1, button: 0, clientX: 0 });
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: -2108 });
+    fireEvent.pointerUp(svg, { pointerId: 1, clientX: -2108 });
+    expect(svg).toHaveAttribute('data-pan', '210.80');
+
+    const aries = screen.getByTestId('sky-figure-aries');
+    const visible = Array.from(aries.querySelectorAll('line')).filter(
+      (line) => line.getAttribute('data-hit') !== 'true',
+    );
+    const hit = Array.from(aries.querySelectorAll('line')).filter(
+      (line) => line.getAttribute('data-hit') === 'true',
+    );
+    const trueSpanPx = 1.8 * SKY_PIXELS_PER_DEGREE;
+    for (const line of [visible[0], hit[0]]) {
+      const x1 = Number(line?.getAttribute('x1'));
+      const x2 = Number(line?.getAttribute('x2'));
+      const renderedSpanPx = Math.abs(x2 - x1);
+      expect(renderedSpanPx).toBeLessThanOrEqual(trueSpanPx + 1);
+    }
+  });
+
+  it('places the figure group inside the viewport clip path (SPEC §7.14-13b)', () => {
+    renderStrip();
+    const figures = screen.getByTestId('sky-figures');
+    expect(figures.closest('[clip-path="url(#sky-plot-clip)"]')).not.toBeNull();
+    const hits = screen.getByTestId('sky-figure-aries').querySelectorAll('line[data-hit="true"]');
+    for (const line of Array.from(hits)) {
+      expect(line.closest('[clip-path="url(#sky-plot-clip)"]')).not.toBeNull();
+    }
   });
 
   it('wires persistent selection highlights and click/keyboard callbacks to the shared store', () => {

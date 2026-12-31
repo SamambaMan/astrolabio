@@ -45,6 +45,7 @@ import {
   isLatitudeVisible,
   isLongitudeVisible,
   panFromDrag,
+  projectSegmentX,
   projectX,
   projectY,
   selectVisibleStars,
@@ -55,6 +56,7 @@ import {
   FIGURE_HIT_STROKE_WIDTH,
   FIGURE_LINE_COLOR,
   FIGURE_LINE_WIDTH,
+  collectFigureEndpointStars,
   resolveZodiacFigures,
   warnUnresolvedFigures,
 } from '../sky/zodiacLines';
@@ -142,7 +144,6 @@ export function SkyStrip({
   const dividers = useMemo(() => buildDividers(sectors, pan), [sectors, pan]);
   const ticks = useMemo(() => buildLongitudeTicks(pan), [pan]);
   const offPlaneLabels = useMemo(() => buildOffPlaneLabels(pan), [pan]);
-  const visibleStars = useMemo(() => selectVisibleStars(stars, pan), [stars, pan]);
   const visibleBodies = useMemo(
     () =>
       bodies.filter(
@@ -152,6 +153,10 @@ export function SkyStrip({
   );
   const figureResolution = useMemo(() => resolveZodiacFigures(stars), [stars]);
   const figures = figureResolution.figures;
+  // Density (§7.14-13a): only figure-endpoint stars — the field-star carpet is
+  // dropped. Derived from the resolver's output, not re-resolved.
+  const figureStars = useMemo(() => collectFigureEndpointStars(figures), [figures]);
+  const visibleStars = useMemo(() => selectVisibleStars(figureStars, pan), [figureStars, pan]);
 
   useEffect(() => {
     if (!chart || stars.length === 0) return;
@@ -569,9 +574,12 @@ export function SkyStrip({
                       }}
                     >
                       {figure.segments.map((segment, index) => {
-                        const x1 = projectX(segment.from.longitude, pan);
+                        const { x1, x2 } = projectSegmentX(
+                          segment.from.longitude,
+                          segment.to.longitude,
+                          pan,
+                        );
                         const y1 = projectY(segment.from.latitude);
-                        const x2 = projectX(segment.to.longitude, pan);
                         const y2 = projectY(segment.to.latitude);
                         return (
                           <g key={`${segment.from.catalog_id}-${segment.to.catalog_id}-${index}`}>

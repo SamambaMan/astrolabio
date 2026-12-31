@@ -231,6 +231,25 @@ export function resolveZodiacFigures(stars: readonly StarPosition[]): ZodiacFigu
 }
 
 /**
+ * Stars that are endpoints of at least one resolved zodiac figure segment
+ * (SPEC §7.14-13a): the strip renders only these; the field-star carpet is
+ * dropped. Derived directly from the resolver's output (deduped by catalog_id)
+ * — never re-resolves names or invents coordinates.
+ */
+export function collectFigureEndpointStars(
+  figures: readonly ResolvedZodiacFigure[],
+): StarPosition[] {
+  const byId = new Map<number, StarPosition>();
+  for (const figure of figures) {
+    for (const segment of figure.segments) {
+      byId.set(segment.from.catalog_id, segment.from);
+      byId.set(segment.to.catalog_id, segment.to);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+/**
  * Dev-only diagnostics for dropped segments: silent in production, one
  * `console.warn` with every dropped segment in development.
  */

@@ -14,6 +14,7 @@ import {
   isLongitudeVisible,
   normalizePan,
   panFromDrag,
+  projectSegmentX,
   projectX,
   projectY,
   relativeLongitude,
@@ -21,6 +22,8 @@ import {
   starGlowRadius,
   starRadius,
 } from './geometry';
+import { ZODIAC_LINES, resolveZodiacFigures, type ResolvedFigureSegment } from './zodiacLines';
+import { MOCK_DEFAULT_BIRTH, mockChart } from '../api/mocks';
 
 const SEAM_SECTORS: readonly ConstellationSector[] = [
   { constellation: 'pisces', start_longitude: 350, span_degrees: 30 },
@@ -197,5 +200,115 @@ describe('sky strip stars', () => {
     ];
     expect(selectVisibleStars(stars, 0).map((star) => star.catalog_id)).toEqual([1, 3]);
     expect(selectVisibleStars(stars, 350).map((star) => star.catalog_id)).toEqual([1, 3, 5]);
+  });
+});
+
+describe('sky strip figure segment wrapping invariant (SPEC §7.14-13b)', () => {
+  const fixtureSegments: ResolvedFigureSegment[] = (() => {
+    const chart = mockChart({ birth: MOCK_DEFAULT_BIRTH });
+    const stars = chart.sky?.stars ?? [];
+    return resolveZodiacFigures(stars).figures.flatMap((figure) => figure.segments);
+  })();
+
+  // Explicit 0/360 seam-crossing segment: Pisces Kullat Nunu (HR 437, λ 355) → Alrisha (λ 2).
+  const seamSegment: ResolvedFigureSegment = (() => {
+    const stars: StarPosition[] = [
+      { catalog_id: 437, name: null, magnitude: 3, longitude: 355, latitude: 0 },
+      { catalog_id: 500, name: 'Alrisha', magnitude: 3, longitude: 2, latitude: 0 },
+    ];
+    return resolveZodiacFigures(stars).figures.find((f) => f.constellation === 'pisces')!
+      .segments[0]!;
+  })();
+
+  it('resolves real figure segments from the fixture plus a seam-crossing segment', () => {
+    expect(fixtureSegments.length).toBeGreaterThan(0);
+    expect(seamSegment.from.longitude).toBe(355);
+    expect(seamSegment.to.longitude).toBe(2);
+    // Sanity: ZODIAC_LINES still has all 13 keys.
+    expect(Object.keys(ZODIAC_LINES)).toHaveLength(13);
+  });
+
+  function clippedSpan(x1: number, x2: number): { left: number; right: number; width: number } {
+    const lo = Math.min(x1, x2);
+    const hi = Math.max(x1, x2);
+    const left = Math.max(0, lo);
+    const right = Math.min(SKY_WIDTH, hi);
+    return { left, right, width: Math.max(0, right - left) };
+  }
+
+  it('property: rendered span never exceeds true angular length across pans, seam and window edges', () => {
+    const segments = [...fixtureSegments, seamSegment];
+    const pans = new Set<number>();
+    for (const base of [0, 45, 90, 135, 180, 225, 270, 315]) pans.add(base);
+    for (const edge of [0.001, 0.5, 1, 179.9, 180, 180.1, 359, 359.5, 359.999]) pans.add(edge);
+    for (const segment of segments) {
+      for (const longitude of [segment.from.longitude, segment.to.longitude]) {
+        for (const offset of [
+          0,
+          -SKY_WINDOW_DEGREES,
+          -SKY_WINDOW_DEGREES + 0.01,
+          -180,
+          -179.99,
+          -0.01,
+          0.01,
+        ]) {
+          pans.add(normalizePan(longitude + offset));
+        }
+      }
+    }
+    expect(pans.size).toBeGreaterThan(100);
+    let checked = 0;
+    for (const segment of segments) {
+      const from = segment.from.longitude;
+      const to = segment.to.longitude;
+      const trueSpanPx = Math.abs(relativeLongitude(to, from)) * SKY_PIXELS_PER_DEGREE;
+      for (const pan of pans) {
+        const { x1, x2 } = projectSegmentX(from, to, pan);
+        const renderedSpanPx = Math.abs(x2 - x1);
+        expect(renderedSpanPx).toBeLessThanOrEqual(trueSpanPx + 1);
+        expect(renderedSpanPx).toBeCloseTo(trueSpanPx, 6);
+        // Clipping cannot widen a segment; real segments are all shorter than
+        // the 140° window, so no segment can visibly touch both edges.
+        const clipped = clippedSpan(x1, x2);
+        expect(clipped.width).toBeLessThanOrEqual(trueSpanPx + 1);
+        expect(
+          Math.min(x1, x2) >= 0 || Math.max(x1, x2) <= SKY_WIDTH || trueSpanPx >= SKY_WIDTH,
+        ).toBe(true);
+        checked += 1;
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
+  });
+
+  it('renders nothing visible for a segment entirely outside the window (both sides)', () => {
+    const segment = fixtureSegments[0]!;
+    const { from, to } = segment;
+    // Right of the window: both endpoints beyond SKY_WIDTH.
+    const right = projectSegmentX(from.longitude, to.longitude, normalizePan(from.longitude - 179));
+    expect(Math.min(right.x1, right.x2)).toBeGreaterThanOrEqual(SKY_WIDTH);
+    expect(clippedSpan(right.x1, right.x2).width).toBe(0);
+    // Left of the window: both endpoints before x = 0.
+    const left = projectSegmentX(from.longitude, to.longitude, normalizePan(from.longitude + 120));
+    expect(Math.max(left.x1, left.x2)).toBeLessThanOrEqual(0);
+    expect(clippedSpan(left.x1, left.x2).width).toBe(0);
+  });
+
+  it('renders exactly one piece entering from the left edge for a segment straddling it', () => {
+    // Aries Mesarthim (29.8) → Sharatan (31.6): pan 30.5 → x1 = −7, x2 = 11.
+    const segment = fixtureSegments.find(
+      (item) => item.from.name === 'Mesarthim' && item.to.name === 'Sharatan',
+    )!;
+    const { x1, x2 } = projectSegmentX(segment.from.longitude, segment.to.longitude, 30.5);
+    expect(x1).toBeLessThan(0);
+    expect(x2).toBeGreaterThan(0);
+    expect(x2).toBeLessThan(SKY_WIDTH);
+    const clipped = clippedSpan(x1, x2);
+    expect(clipped.left).toBe(0);
+    expect(clipped.right).toBeCloseTo(x2, 6);
+    // Only the on-canvas slice (0…11 px) is visible; the −7 px piece is clipped.
+    expect(clipped.width).toBeCloseTo(11, 6);
+    expect(clipped.width).toBeLessThan(18);
+    // No phantom right-side piece: nothing visible beyond the true end x2.
+    expect(clipped.right).toBeLessThan(SKY_WIDTH);
   });
 });
