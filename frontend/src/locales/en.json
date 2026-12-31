@@ -137,6 +137,12 @@
     "moonFootnote": "Moon shown from geocentric position — may differ up to ~1° in altitude from the naked-eye view.",
     "bodyAria": "{{body}} at longitude {{longitude}}°, true constellation {{constellation}}, {{degree}} into it",
     "bandAria": "{{constellation}} territory: {{span}}° wide, starting at {{start}}°",
+    "infoButton": "How to read the sky strip",
+    "info1": "The dashed gold line is the ecliptic — the plane of our solar system. Sun, Moon and planets never leave it (±7°).",
+    "info2": "The gold bands are the 13 IAU constellations the plane crosses — the real zodiac: unequal, not the 12 equal signs.",
+    "info3": "\"Mars in Gemini\" means Mars is physically standing in front of that territory at the moment of birth.",
+    "info4": "Stars: only the constellation figures are shown — a bigger dot means a brighter star.",
+    "info5": "Click a planet, band or line — the wheel and the positions table highlight it too.",
     "tooltip": {
       "hr": "HR {{id}}",
       "magnitude": "Magnitude {{magnitude}}",

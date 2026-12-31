@@ -143,6 +143,31 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     expect(screen.getByTestId('wheel-sector-gemini')).toHaveAttribute('data-selected', 'false');
   });
 
+  it('closes the info panel on Esc before the selection-clear Esc handler runs (SPEC §7.14-14a)', async () => {
+    await renderApp();
+
+    // Open the info panel, then select a body (info stays open).
+    const infoButton = screen.getByTestId('sky-info-button');
+    fireEvent.click(infoButton);
+    expect(screen.getByTestId('sky-info-panel')).toBeInTheDocument();
+    const skyChiron = screen.getByTestId('sky-body-chiron');
+    fireEvent.click(skyChiron);
+    expect(skyChiron).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('position-row-chiron')).toHaveAttribute('data-selected', 'true');
+
+    // First Esc: closes the panel, selection survives.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('sky-info-panel')).not.toBeInTheDocument();
+    expect(infoButton).toHaveAttribute('aria-expanded', 'false');
+    expect(skyChiron).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('position-row-chiron')).toHaveAttribute('data-selected', 'true');
+
+    // Second Esc (panel already closed): falls through to selection-clear.
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(skyChiron).toHaveAttribute('data-selected', 'false');
+    expect(screen.getByTestId('position-row-chiron')).toHaveAttribute('data-selected', 'false');
+  });
+
   it('renders the strip without stars when the chart response omits sky (0.5.0 tolerance)', async () => {
     installApiFetch({
       chart: () => jsonReply({ ...mockChart({ birth: MOCK_DEFAULT_BIRTH }), sky: undefined }),

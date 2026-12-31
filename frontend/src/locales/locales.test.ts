@@ -200,6 +200,12 @@ describe('locale files (en source, pt-BR parity)', () => {
       'sky.moonFootnote',
       'sky.bodyAria',
       'sky.bandAria',
+      'sky.infoButton',
+      'sky.info1',
+      'sky.info2',
+      'sky.info3',
+      'sky.info4',
+      'sky.info5',
       'sky.tooltip.hr',
       'sky.tooltip.magnitude',
       'sky.tooltip.starTitle',
@@ -226,6 +232,28 @@ describe('locale files (en source, pt-BR parity)', () => {
     expect(ptFlat['sky.moonFootnote']).not.toBe(enFlat['sky.moonFootnote']);
     expect(enFlat['sky.eclipticLabel']).toBe('ECLIPTIC · THE SOLAR PLANE');
     expect(ptFlat['sky.eclipticLabel']).not.toBe(enFlat['sky.eclipticLabel']);
+  });
+
+  it('provide the sky info-panel bullets in both languages (SPEC §7.14-14a)', () => {
+    expect(enFlat['sky.info1']).toBe(
+      'The dashed gold line is the ecliptic — the plane of our solar system. Sun, Moon and planets never leave it (±7°).',
+    );
+    expect(enFlat['sky.info2']).toBe(
+      'The gold bands are the 13 IAU constellations the plane crosses — the real zodiac: unequal, not the 12 equal signs.',
+    );
+    expect(enFlat['sky.info3']).toBe(
+      '"Mars in Gemini" means Mars is physically standing in front of that territory at the moment of birth.',
+    );
+    expect(enFlat['sky.info4']).toBe(
+      'Stars: only the constellation figures are shown — a bigger dot means a brighter star.',
+    );
+    expect(enFlat['sky.info5']).toBe(
+      'Click a planet, band or line — the wheel and the positions table highlight it too.',
+    );
+    for (let i = 1; i <= 5; i += 1) {
+      expect(ptFlat[`sky.info${i}`], `pt-BR:sky.info${i}`).toBeTruthy();
+      expect(ptFlat[`sky.info${i}`]).not.toBe(enFlat[`sky.info${i}`]);
+    }
   });
 
   it('provide the timezone_unresolved error message in both languages (SPEC §7.11 v3, contract 0.5.0)', () => {

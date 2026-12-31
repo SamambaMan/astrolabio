@@ -1,7 +1,10 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChartResponse } from '../api/types';
 import { MOCK_DEFAULT_BIRTH, mockChart } from '../api/mocks';
+import { changeLanguage } from '../i18n';
+import ptBR from '../locales/pt-BR.json';
+import en from '../locales/en.json';
 import {
   BODY_HIT_RADIUS,
   DRAG_SUPPRESS_THRESHOLD_PX,
@@ -464,5 +467,86 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
       screen.getByText('The sky strip appears here once a chart is computed.'),
     ).toBeInTheDocument();
     expect(screen.queryByTestId('sky-strip')).not.toBeInTheDocument();
+  });
+
+  describe('info panel (SPEC §7.14-14a)', () => {
+    const EXPECTED_EN = [
+      'The dashed gold line is the ecliptic — the plane of our solar system. Sun, Moon and planets never leave it (±7°).',
+      'The gold bands are the 13 IAU constellations the plane crosses — the real zodiac: unequal, not the 12 equal signs.',
+      '"Mars in Gemini" means Mars is physically standing in front of that territory at the moment of birth.',
+      'Stars: only the constellation figures are shown — a bigger dot means a brighter star.',
+      'Click a planet, band or line — the wheel and the positions table highlight it too.',
+    ];
+    const EXPECTED_PT = [
+      'A linha dourada tracejada é a eclíptica — o plano do nosso sistema solar. Sol, Lua e planetas nunca saem dela (±7°).',
+      'As faixas douradas são as 13 constelações da IAU que o plano atravessa — o zodíaco real: desiguais, não os 12 signos iguais.',
+      '"Marte em Gêmeos" significa que Marte está fisicamente diante daquele território no momento do nascimento.',
+      'Estrelas: apenas as figuras das constelações são mostradas — um ponto maior indica uma estrela mais brilhante.',
+      'Clique em um planeta, faixa ou linha — a roda e a tabela de posições também o destacam.',
+    ];
+
+    it('toggles an inline panel from the header info button with aria-expanded/aria-controls', () => {
+      renderStrip();
+      const button = screen.getByTestId('sky-info-button');
+      const section = screen.getByTestId('sky-strip-section');
+
+      // Button sits in the header next to the heading, is print-hidden and collapsed initially.
+      const heading = screen.getByRole('heading', { level: 2, name: 'The sky that night' });
+      expect(button.parentElement?.contains(heading)).toBe(true);
+      expect(button).toHaveAttribute('data-print', 'hide');
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(button).toHaveAttribute('aria-controls', 'sky-info-panel');
+      expect(button).toHaveAccessibleName('How to read the sky strip');
+      expect(screen.queryByTestId('sky-info-panel')).not.toBeInTheDocument();
+
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-expanded', 'true');
+      const panel = screen.getByTestId('sky-info-panel');
+      expect(panel).toHaveAttribute('id', 'sky-info-panel');
+      expect(panel).toHaveAttribute('data-print', 'hide');
+      // Inline inside the strip section, directly under the header (not a modal/dialog).
+      expect(section.contains(panel)).toBe(true);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      const items = within(panel).getAllByRole('listitem');
+      expect(items).toHaveLength(5);
+      expect(items.map((item) => item.textContent)).toEqual(EXPECTED_EN);
+      expect(
+        EXPECTED_EN.map((_, index) => en.sky[`info${index + 1}` as keyof typeof en.sky]),
+      ).toEqual(EXPECTED_EN);
+
+      fireEvent.click(button);
+      expect(button).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.queryByTestId('sky-info-panel')).not.toBeInTheDocument();
+    });
+
+    it('renders the approved pt-BR bullets and button label', async () => {
+      renderStrip();
+      fireEvent.click(screen.getByTestId('sky-info-button'));
+      await changeLanguage('pt-BR');
+
+      await waitFor(() =>
+        expect(screen.getByTestId('sky-info-button')).toHaveAccessibleName(ptBR.sky.infoButton),
+      );
+      const panel = screen.getByTestId('sky-info-panel');
+      const items = within(panel).getAllByRole('listitem');
+      expect(items.map((item) => item.textContent)).toEqual(EXPECTED_PT);
+      expect(
+        EXPECTED_PT.map((_, index) => ptBR.sky[`info${index + 1}` as keyof typeof ptBR.sky]),
+      ).toEqual(EXPECTED_PT);
+      expect(screen.getByTestId('sky-info-button')).toHaveAccessibleName('Como ler a faixa do céu');
+    });
+
+    it('closes the panel on Escape without affecting anything else', () => {
+      renderStrip();
+      fireEvent.click(screen.getByTestId('sky-info-button'));
+      expect(screen.getByTestId('sky-info-panel')).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: 'Enter' });
+      expect(screen.getByTestId('sky-info-panel')).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByTestId('sky-info-panel')).not.toBeInTheDocument();
+      expect(screen.getByTestId('sky-info-button')).toHaveAttribute('aria-expanded', 'false');
+    });
   });
 });

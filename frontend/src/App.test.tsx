@@ -1137,8 +1137,16 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     expect(defaultBirth).not.toHaveProperty('tz');
     expect(defaultBirth).not.toHaveProperty('utc_offset_seconds');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    // The foreign/invalid hash is simply ignored — not cleared, no error
-    expect(window.location.hash).toBe('#c=this-is-not-a-valid-token');
+    // The foreign/invalid hash is ignored for hydration (no error). After the
+    // successful compute, the auto share-anchor replaces it with the valid
+    // token for the chart that was actually computed (§7.14-14b).
+    expect(window.location.hash).not.toBe('#c=this-is-not-a-valid-token');
+    expect(decodeShareHash(window.location.hash)).toMatchObject({
+      datetimeLocal: DEFAULT_BIRTH_FORM_VALUES.datetimeLocal,
+      latitude: DEFAULT_BIRTH_FORM_VALUES.latitude,
+      longitude: DEFAULT_BIRTH_FORM_VALUES.longitude,
+      houseSystem: DEFAULT_BIRTH_FORM_VALUES.houseSystem,
+    });
   });
 
   describe('timezone block removed from the form (SPEC §7.11 v3, contract 0.5.0)', () => {

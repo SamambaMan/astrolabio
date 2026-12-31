@@ -72,6 +72,9 @@ const BAND_SELECTED_FILL = 'rgba(232,184,75,0.16)';
 const GOLD = '#e8b84b';
 const AURORA_RING = '#8ee9f2';
 
+/** Inline "how to read this" bullets (SPEC §7.14-14a) — i18n keys sky.info1..5. */
+const INFO_BULLETS = ['info1', 'info2', 'info3', 'info4', 'info5'] as const;
+
 type SkyHoverTarget =
   | { kind: 'star'; catalogId: number }
   | { kind: 'body'; name: BodyName }
@@ -132,6 +135,7 @@ export function SkyStrip({
   const [pan, setPan] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [hovered, setHovered] = useState<SkyHoverTarget | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
 
@@ -162,6 +166,21 @@ export function SkyStrip({
     if (!chart || stars.length === 0) return;
     warnUnresolvedFigures(figureResolution.unresolved, import.meta.env.DEV);
   }, [chart, stars.length, figureResolution.unresolved]);
+
+  // Esc closes the inline info panel first (SPEC §7.14-14a). Captured on
+  // window so the global selection-clear Esc handler in App falls through
+  // only when the panel is already closed.
+  useEffect(() => {
+    if (!infoOpen) return;
+    const handleKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setInfoOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [infoOpen]);
 
   const labelForConstellation = (name: string): string =>
     t(`constellations.${name}`, { defaultValue: name });
@@ -327,10 +346,43 @@ export function SkyStrip({
 
   const heading = (
     <div data-print="hide" className="mb-3">
-      <h2 id="sky-heading" className="font-display text-xl text-gold-200">
-        {t('sky.heading')}
-      </h2>
-      <p className="text-xs text-night-300">{t('sky.hint')}</p>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 id="sky-heading" className="font-display text-xl text-gold-200">
+            {t('sky.heading')}
+          </h2>
+          <p className="text-xs text-night-300">{t('sky.hint')}</p>
+        </div>
+        <button
+          type="button"
+          data-testid="sky-info-button"
+          data-print="hide"
+          aria-expanded={infoOpen}
+          aria-controls="sky-info-panel"
+          aria-label={t('sky.infoButton')}
+          title={t('sky.infoButton')}
+          onClick={() => setInfoOpen((open) => !open)}
+          className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-night-600 bg-night-950/60 text-sm leading-none text-night-200 transition-colors hover:border-gold-400 hover:text-gold-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
+        >
+          <span aria-hidden="true">ⓘ</span>
+        </button>
+      </div>
+      {infoOpen && (
+        <div
+          id="sky-info-panel"
+          data-testid="sky-info-panel"
+          data-print="hide"
+          role="region"
+          aria-label={t('sky.infoButton')}
+          className="mt-3 rounded-xl border border-night-600 bg-night-950/70 p-3 text-xs leading-relaxed text-night-200"
+        >
+          <ul className="list-disc space-y-1 pl-5">
+            {INFO_BULLETS.map((item) => (
+              <li key={item}>{t(`sky.${item}`)}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 

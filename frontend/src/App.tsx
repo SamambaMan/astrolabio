@@ -34,7 +34,8 @@ import { DEFAULT_BIRTH_FORM_VALUES, DEFAULT_OFFSET_PREFERENCE } from './lib/form
 import { formatYear, utcYearOfIso } from './lib/format';
 import { toggleSelection } from './lib/selection';
 import type { ChartSelection } from './lib/selection';
-import { decodeShareHash } from './lib/share';
+import { decodeShareHash, encodeShareHash } from './lib/share';
+import { shareValuesFromChart } from './lib/shareValues';
 import type { BirthFormErrors, BirthFormField, BirthFormValues } from './lib/validation';
 import { validateBirthForm, withOffsetPreference } from './lib/validation';
 
@@ -168,6 +169,13 @@ export default function App() {
         if (requestSeq.current !== seq || controller.signal.aborted) return;
         setChart(response);
         setChartContext({ request, preference });
+        // Auto share-anchor (SPEC §7.14-14b): every successful chart rewrites
+        // `#c=<token>` with history.replaceState so refresh re-hydrates it.
+        // replaceState only (no history spam); fragment stays in the browser
+        // (§7.10 privacy). Skip silently when there is nothing encodable.
+        const sharedValues = shareValuesFromChart(response);
+        const hash = sharedValues === null ? null : encodeShareHash(sharedValues);
+        if (hash !== null) window.history.replaceState(null, '', hash);
       } catch (error) {
         if (requestSeq.current !== seq || controller.signal.aborted) return;
         setChart(null);

@@ -137,6 +137,12 @@
     "moonFootnote": "Lua mostrada a partir da posição geocêntrica — pode diferir em até ~1° na altitude em relação à visão a olho nu.",
     "bodyAria": "{{body}} na longitude {{longitude}}°, constelação verdadeira {{constellation}}, {{degree}} dentro dela",
     "bandAria": "Território de {{constellation}}: {{span}}° de largura, começando a {{start}}°",
+    "infoButton": "Como ler a faixa do céu",
+    "info1": "A linha dourada tracejada é a eclíptica — o plano do nosso sistema solar. Sol, Lua e planetas nunca saem dela (±7°).",
+    "info2": "As faixas douradas são as 13 constelações da IAU que o plano atravessa — o zodíaco real: desiguais, não os 12 signos iguais.",
+    "info3": "\"Marte em Gêmeos\" significa que Marte está fisicamente diante daquele território no momento do nascimento.",
+    "info4": "Estrelas: apenas as figuras das constelações são mostradas — um ponto maior indica uma estrela mais brilhante.",
+    "info5": "Clique em um planeta, faixa ou linha — a roda e a tabela de posições também o destacam.",
     "tooltip": {
       "hr": "HR {{id}}",
       "magnitude": "Magnitude {{magnitude}}",

@@ -769,6 +769,20 @@ tints + albedo glow, Moon detached).
     0/360 seam). Stars keep single-copy placement; missing-at-edge stars
     are the correct clip behavior, not a bug.
 
+14. **Info panel + auto-anchor (v2.3, owner):** (a) a small **ⓘ button
+    on the strip header** toggles an inline "how to read this" panel —
+    5 approved bullets (ecliptic plane · 13 IAU territories = real
+    zodiac · "Mars in Gemini" = physically in front of that territory ·
+    star size = brightness · click = 3-way highlight), en + pt-BR,
+    inside the strip section (inherits `data-print="hide"`). (b) **Auto
+    share-anchor:** after every successful chart response the app writes
+    `#c=<token>` via `history.replaceState` (token from
+    `shareValuesFromChart` + the existing encoder) — refresh survives
+    the chart (owner: "handy when users press refresh"). replaceState
+    only (no history spam); load-with-anchor recomputes then rewrites
+    the same token; privacy unchanged (fragment never leaves the
+    browser, §7.10); **`share.ts` stays frozen** — read-only use.
+
 ## 8. Non-Goals (v1)
 
 - Transits, secondary progressions, solar arcs (v2 candidate).
@@ -1083,3 +1097,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.29** | 2026-12-31 | **Sky strip (§7.14, Q13, owner):** new middle-section view — ecliptic-longitude strip (lambda wrap, beta ±40°) with the plane as centerline, IAU boundary territories (gold 13 + dim off-plane figures), bodies from existing chart data (tinted discs, albedo glow, Moon fixed 16px), new vendored **Yale BSC mag ≤5** star catalog (§5, chiron.csv playbook: fetch script + SHA256SUMS + LICENSE), epoch-rotated via §3.3 machinery. **3-way selection sync** (wheel ↔ sky ↔ table; click persistent, hover local-only). Layout: three sections (form+wheel / sky / tabs). Manual drag-pan only, static snapshot, Moon geocentric footnote, `data-print="hide"`. Style source: committed `docs/design/sky-strip-mockup.html` (owner-reviewed iterations: star glow halved, planet tints + albedo glow, Moon detached). Contract change (architect) + new i18n keys. |
 | **1.30** | 2026-12-31 | **Sky strip v2.1 fixes (§7.14 amendments, owner live feedback):** (a) **zodiac stick lines in** — §7.14-2 amended: 13 signs get figure lines, our own name-keyed rendition in `src/sky/zodiacLines.ts` resolved against the vendored BSC (no third-party dataset; missing names drop segments; lines clickable → constellation selection); off-plane lines stay excluded. (b) **phone selection fix** (§7.14-12): invisible r16 hit circles on bodies + drag-suppress threshold 4→10px — tap jitter was swallowing planet/Sun clicks (bands survived by size). Frontend-only, contract unchanged. |
 | **1.31** | 2026-12-31 | **Sky strip v2.2 (§7.14-13, owner live feedback):** density — render only zodiac figure-endpoint stars (field carpet dropped); wrap bug — figure lines now unwrap segment endpoints as a pair inside the viewport clip (false full-width lines across the strip eliminated; property-tested invariant: no line spans more than its true angular length, incl. seam + pan cases). Frontend-only, contract unchanged. |
+| **1.32** | 2026-12-31 | **Sky strip v2.3 (§7.14-14, owner):** (a) ⓘ info button on the strip header → inline 5-bullet "how to read this" panel (en + pt-BR, print-hidden with the strip); (b) **auto share-anchor** — every successful chart writes `#c=<token>` via `replaceState` (reuses §7.10 codec + `shareValuesFromChart`; `share.ts` untouched/frozen) so refresh re-hydrates the chart; fragments still never reach the server. Frontend-only, contract unchanged. |
