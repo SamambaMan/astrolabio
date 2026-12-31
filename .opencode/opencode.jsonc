@@ -4,8 +4,10 @@
   // Depth: coordinator → dev → test (dev agents spawn their own test agents).
   "subagent_depth": 2,
   // Version control: the owner delegated local git to the coordinator (2026-12-29,
-  // reversing the earlier owner-only rule — SPEC §10.1/§12). Pushing stays denied.
+  // reversing the earlier owner-only rule — SPEC §10.1/§12). Pushes now ASK
+  // (owner decision 2026-12-31): every push prompts for approval, human stays
+  // in the release loop without copy-pasting commands.
   "permissions": [
-    { "action": "shell", "resource": "git push *", "effect": "deny" }
+    { "action": "shell", "resource": "git push *", "effect": "ask" }
   ]
 }
