@@ -19,11 +19,6 @@ variable "hook_host" {
   }
 }
 
-variable "dev_host" {
-  type        = string
-  default     = "dev-astrolabio.samamba.dev"
-  description = "Dev preview hostname (SPEC §10.10). Publicly known — no secrecy requirement."
-}
 
 variable "prod_app_uuid" {
   type        = string
@@ -35,12 +30,3 @@ variable "prod_app_uuid" {
   }
 }
 
-variable "dev_app_uuid" {
-  type        = string
-  description = "Dev Coolify application UUID, created by provision-coolify-dev.sh. Required; placeholder <DEV_APP_UUID> until the app exists. Interpolated into the WAF expression."
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9]+$", var.dev_app_uuid))
-    error_message = "dev_app_uuid must be a plain alphanumeric Coolify uuid (it is interpolated into a WAF expression)."
-  }
-}

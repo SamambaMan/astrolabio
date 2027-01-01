@@ -999,34 +999,56 @@ same API/UI) are documented in `docs/DEPLOY.md` §8. Future: pre-tag CI
 gates (§10.5 pipeline) can be added as a prerequisite job in the same
 workflow.
 
-### 10.10 Dev preview domain (added 2027-01-01, owner)
+### 10.10 Dev previews — Coolify native preview deployments (owner, 2027-01-01)
 
-**One fixed dev slot, latest PR wins** (owner, solo development): a single
-Coolify app behind **`dev-astrolabio.samamba.dev`** previews code *before*
-merge — the owner eyes every change on his phone before approving.
+**v2 replaces the fixed-slot model the same day it shipped** (v1: single dev
+app + `deploy-dev.yml` + `COOLIFY_DEV_APP_UUID` — merged in PR #1, then the
+v4.7.13 source spike confirmed native previews are FEASIBLE-WITH-CAVEATS:
+trigger, URL, lifecycle and noindex are all Coolify-native). One app, no
+duplication, no drift (owner's reasoning: *"both apps are production apps"*).
 
-- **Flow:** PR opened/updated (or push to `main`) → `.github/workflows/
-  deploy-dev.yml` → same proven 2-call pattern as §10.9 (PATCH the dev
-  app's `git_branch` → POST deploy by uuid), reusing the `AstrolabioSecrets`
-  environment + new variable `COOLIFY_DEV_APP_UUID`. One global concurrency
-  group with cancel-in-progress = **latest event wins** (solo rule).
-- **Order:** evaluator `ACCEPT` (§11.6) gates quality; the dev deploy gates
-  *visibility* — both run on every PR head; the owner's merge is the ship
-  decision. Fork PRs are rejected (solo repo; Coolify clones same-repo
-  branches only).
+- **Flow:** PR opened/`synchronize`/`reopened` → GitHub **repository webhook**
+  (`pull_request` events, HMAC secret — no GitHub App needed) → Coolify's
+  manual-webhook endpoint → preview deployment of the PR head on the **same
+  prod app** → **`{{pr_id}}.dev-astrolabio.samamba.dev`** (URL template;
+  wildcard tunnel route `*.dev-astrolabio.samamba.dev` owner-created
+  2027-01-01, exact dev route removed). Owner eyeballs it on the phone →
+  **merge/close → Coolify auto-cleans** the preview (containers, volumes,
+  networks). Pushes to `main` deploy nothing; tags → prod unchanged (§10.9).
+- **Noindex is native:** Coolify sends `X-Robots-Tag: noindex` on every
+  preview domain (`docker.php` label generation) — no edge transform rule.
+- **No GitHub App:** manual repository webhook only ⇒ no auto PR comments —
+  the coordinator posts the preview URL in the PR body. **`watch_paths` must
+  stay unset** (without a GitHub App the file list is `[]` ⇒ every preview
+  would be skipped). `[skip ci]`/`[skip cd]` in the PR title skips preview.
+- **Preview env:** previews use the separate *Preview Deployment Environment
+  Variables* group — seed `GOOGLE_GEOCODER_API_KEY` (the production-value
+  fallback activates only when ≥1 preview runtime var exists). Host port
+  mappings never apply to previews; prod container/network/domain untouched.
+- **Retired with v1:** `.github/workflows/deploy-dev.yml`, variable
+  `COOLIFY_DEV_APP_UUID`, the dev Coolify app (deleted after first green
+  preview), the exact dev tunnel route (removed 2027-01-01), the planned WAF
+  dev-PATCH clause and the dev noindex transform rule (**never applied** —
+  Tofu revised pre-apply; CF-12 keeps only the typo correction), and
+  `provision-coolify-dev.sh` (git history keeps its lessons).
+- **Known caveats (v4.7.13):** #13038 (close-while-server-down can leak a
+  preview — manual `DELETE …/previews/{id}`), #13103 (no auto DNS — we use
+  the wildcard tunnel route), #9064 (no max-concurrent cap — close PRs
+  promptly on the single server), no PR-comment integration without the
+  GitHub App.
+
 - **`main` protection (owner decision 2027-01-01):** PR + the four CI
   checks required, `enforce_admins` (owner included), no force-push, no
   deletions. Direct pushes to `main` end with this section; **tags stay
   direct** (releases remain owner-only, §10.9 untouched).
-- **WAF expression:** the §10.9 hook-host rule hardcodes the *prod* app
-  uuid — the dev app's uuid must be added to the allowed PATCH path
-  (owner dashboard edit; expression keeps host + method scoping).
-- **De-index:** the dev host must never be indexed (duplicate content) —
-  edge `X-Robots-Tag: noindex` transform rule on `dev-astrolabio.*`
-  (owner dashboard; INFRA catalog backfill).
-- **Tunnel:** one route added to the existing tunnel (§10.9 doctrine:
-  add subdomains, never tunnels).
-- Prod pipeline (§10.9) untouched by this section.
+- **Owner setup (one-time, ~1h):** Coolify prod app → Webhooks page → set
+  GitHub webhook secret (≥16 chars) + copy URL → GitHub repo → Settings →
+  Webhooks → add (JSON, events: **Pull requests**) → Preview Deployments →
+  enable (Repository members only) + URL template `{{pr_id}}.dev-astrolabio.samamba.dev`
+  → seed preview env group → after first green preview: delete the dev app.
+- **Verification:** test PR → preview resolves + `X-Robots-Tag: noindex`
+  present + prod untouched → merge → preview container gone.
+
 
 ## 11. Agentic Development Workflow (OpenCode orchestration)
 
@@ -1100,11 +1122,11 @@ comments are the record).
 - **Loop:** coordinator creates branch → push → `gh pr create` (body: change
   summary + SPEC refs) → `pr-evaluator` reviews the head → posts
   `ACCEPT` or `REQUEST-CHANGES` (itemized `severity · file:line · fix`) →
-  every PR head auto-deploys to the dev slot in parallel (§10.10 — deploy gates visibility, ACCEPT gates quality) → owner comments from the GitHub
+  every PR head gets a Coolify preview deployment at `{{pr_id}}.dev-astrolabio.samamba.dev` in parallel (§10.10 — preview gates visibility, ACCEPT gates quality) → owner comments from the GitHub
   app → coordinator spawns `pr-responder` → it classifies and dispatches the
   crew → fixes land on the branch → push → evaluator re-reviews → repeat
-  until `ACCEPT` + owner satisfied → owner approves/merges → the push to
-  `main` redeploys the dev slot (§10.10). **Merge method = squash** (owner
+  until `ACCEPT` + owner satisfied → owner approves/merges → the preview is
+  auto-cleaned and `main` advances silently until the next tag (§10.10/§10.9). **Merge method = squash** (owner
   rule 2027-01-01): one PR = one feature story = **one commit** on `main`
   (repo settings enforce it: merge-commit and rebase disabled). The PR
   body is the story; the squash commit carries it.
@@ -1118,7 +1140,7 @@ comments are the record).
   posts one round-summary comment per iteration.
 - **`main` is protected** (PR + CI required — owner included; direct pushes
   to `main` end with this protocol). Tags stay direct (releases remain the
-  owner's alone). Preview deploys ride the dev slot (§10.10).
+  owner's alone). Previews ride Coolify's native preview deployments (§10.10).
 
 
 - **Deadlock rule (owner, 2027-01-01):** evaluator and responder must
@@ -1179,3 +1201,4 @@ comments are the record).
 | **1.35** | 2027-01-01 | **§10.10 dev preview domain (owner):** fixed single dev slot `dev-astrolabio.samamba.dev`, latest-PR-wins — new `.github/workflows/deploy-dev.yml` (PR events + main pushes → PATCH dev app branch → deploy; same 2-call pattern + `AstrolabioSecrets` + new `COOLIFY_DEV_APP_UUID` var; global concurrency cancel-in-progress; fork PRs rejected). **`main` protected:** PR + 4 CI checks required, enforce_admins, no force-push (owner included; tags stay direct). Owner dashboard steps: create dev Coolify app + uuid var, WAF PATCH-path += dev uuid, dev-host noindex transform rule, tunnel route. Preview-before-merge pairs with §11.6 evaluator/responder loop. |
 | **1.36** | 2027-01-01 | **§11.6 deadlock rule (owner):** evaluator + responder must not take blind paths — unresolved disagreement (same finding twice, contradictory readings, ambiguous intent) → both post `ESCALATE` comments with positions + SPEC evidence and await the owner decision. Agent files updated accordingly. |
 | **1.37** | 2027-01-01 | **Squash-only merges (owner, standing rule):** every PR merges as ONE commit — one PR = one feature story; PR body carries the narrative. Enforced in repo settings (merge-commit + rebase disabled). Recorded in §11.6 loop; applies to coordinator merges going forward (PR #1 predated the rule — stays as-is). |
+| **1.38** | 2027-01-01 | **§10.10 v2 — Coolify native preview deployments (owner; spike-verified on v4.7.13 source, FEASIBLE-WITH-CAVEATS):** the fixed-slot model (v1, shipped in PR #1 hours earlier) is retired — same app for previews + prod, per-PR URL `{{pr_id}}.dev-astrolabio.samamba.dev` via wildcard tunnel route (owner-created; exact dev route removed), repository webhook trigger (no GitHub App), auto-cleanup on merge/close, Coolify-native preview noindex. Removed: `deploy-dev.yml`, `COOLIFY_DEV_APP_UUID`, provision script, dev app (post-cutover), planned WAF dev clause + noindex transform (never applied — Tofu revised pre-apply, CF-12 keeps typo fix only). Owner setup checklist in §10.10; caveats #13038/#13103/#9064 recorded. |

@@ -134,3 +134,26 @@ one subdomain, zero new gates, zero changes to the prod pipeline.
 - **"main is always deployable to prod-adjacent"** — staging can be broken
   by design; never tag a red pack (CI green = tag candidate, your eyes =
   ship decision).
+
+---
+
+## Spike result (2027-01-01) — Coolify native previews: FEASIBLE-WITH-CAVEATS
+
+Full evidence report (v4.7.13 source + docs + issues) → adopted as **SPEC
+§10.10 v2**. Summary: repository webhook (no GitHub App) triggers per-PR
+preview deployments on the **same prod app**; URL `{{pr_id}}.dev-astrolabio.samamba.dev`
+via the owner-created **wildcard** tunnel route (exact dev route removed);
+auto-cleanup on merge/close; **native preview noindex** (Coolify sends the
+header); prod untouched (separate container/network/env).
+
+- **D1 resolved implicitly:** subdomain = `{{pr_id}}.dev-astrolabio.samamba.dev`.
+- **D2 resolved:** GitHub repository webhook (Pull requests, HMAC secret).
+- **D3 resolved:** noindex is Coolify-native (edge transform rule never needed).
+- **Fixed-slot model (this plan's original tier-2) retired same day** — see
+  SPEC §10.10 v2 + changelog 1.38.
+- Caveats on record: #13038 (close-while-down leak), #13103 (no auto DNS —
+  wildcard route covers us), #9064 (no concurrency cap — single server),
+  `watch_paths` must stay unset, preview env group needs seeding.
+- Effort: owner ~1h clicks · coordinator ~2–3h · one working day total.
+- D4 (next tag) answered: **v3.0** shipped 2027-01-01. D5/D6 (LAN preview,
+  cadence) still open for owner.

@@ -77,9 +77,9 @@ values" names the holder (`LOCAL-REFS.md` key), never the value.
 | CF-7 | WAF custom rule — exactly two requests survive on `<HOOK_HOST>` (§3.4) | dashboard | IaC (Phase 1) | expression references `<APP_UUID>` |
 | CF-8 | Zone settings: Always Use HTTPS, HSTS, `X-Content-Type-Options` transform rule, Browser Cache TTL | dashboard | IaC (Phase 1, §3.1) | — |
 | CF-9 | Accepted residuals: Min TLS at CF default; no XFO / Referrer-Policy | owner decision 2026-12-29 | documented, deliberately not managed | — |
-| CF-10 | Dev tunnel route: `dev-astrolabio.samamba.dev` → `http://127.0.0.1:80` on tunnel `astrolabio-coolify` (CF-3 pattern; DNS CNAME auto-created, proxied) | owner-managed manual (created 2027-01-01; scoped CF token has **no tunnel scope**) | documented only — deliberately **not** IaC-managed | — |
-| CF-11 | Dev noindex transform rule: `http.host eq "dev-astrolabio.samamba.dev"` → response header `X-Robots-Tag: noindex` (SPEC §10.10) | to be created by Tofu (`infra/dev/`, phase `http_response_headers_transform`; recon 2027-01-01: no such ruleset on the zone yet) | Tofu (manual apply, §7) | — |
-| CF-12 | Hook-host WAF rule (CF-7): allows deploy POST + prod/dev app PATCH on `<HOOK_HOST>`, blocks all else (§3.4 + dev uuid) | dashboard-created; **imported** into Tofu 2027-01-01 (`infra/dev/`; rule disabled at import — preserved) | Tofu-managed (manual apply, §7) | `<HOOK_HOST>` never in git  — code expression re-expressed via `var.prod_app_uuid`: **corrects the live rule typo (25-char prod uuid, stray trailing `i` — harmless while `enabled=false`)** and adds the dev-PATCH clause. |
+| CF-10 | **Wildcard** dev-preview tunnel route: `*.dev-astrolabio.samamba.dev` → tunnel `astrolabio-coolify` (CNAME auto-created, proxied) — serves Coolify preview deployments `{{pr_id}}.…` (SPEC §10.10 v2) | owner-managed manual (exact `dev-astrolabio.*` route created then **replaced by wildcard** 2027-01-01; scoped CF token has **no tunnel scope**) | documented only — deliberately **not** IaC-managed | — |
+| CF-11 | ~~Dev noindex transform rule~~ **OBSOLETE (2027-01-01):** Coolify sends `X-Robots-Tag: noindex` natively on every preview domain (SPEC §10.10 v2) — Tofu resource removed **pre-apply**; never existed on the zone | — | — | — |
+| CF-12 | Hook-host WAF rule (CF-7): allows deploy POST + prod-app PATCH on `<HOOK_HOST>`, blocks all else (§3.4) | dashboard-created; **imported** into Tofu 2027-01-01 (`infra/dev/`; rule disabled at import — preserved) | Tofu-managed (manual apply, §7) | `<HOOK_HOST>` never in git  — code expression re-expressed via `var.prod_app_uuid`: **corrects the live rule typo (25-char prod uuid, stray trailing `i` — harmless while `enabled=false`)**; the dev-PATCH clause was designed then dropped same day when SPEC §10.10 v2 removed the dev app (never applied) |
 | HX-1 | Proxmox host | pre-existing (P1) | premise — documented step 0 only | — |
 | HX-2 | Single LXC (≥ **4 GB RAM** — raised from 1 GB after build OOM, exit 137) | manual | Phase 3 script (v1: runbook row) | host details → `LOCAL-REFS.md` |
 | HX-3 | Docker + Coolify via community helper script | manual, unpinned | Phase 3: **pinned-version** script (v1: runbook row + version pin recorded) | — |
@@ -87,7 +87,7 @@ values" names the holder (`LOCAL-REFS.md` key), never the value.
 | CO-1 | Coolify API access enabled + token (`Deploy`+`Write` abilities) | panel | checklist-recreated (tokens never in code) | → `COOLIFY_API_TOKEN` |
 | CO-2 | Astrolabio application settings (build pack, target `prod`, ports, domains, env) | panel | **normative source stays `DEPLOY.md` §1/§7** — this contract references, does not duplicate | `GOOGLE_GEOCODER_API_KEY` |
 | CO-3 | Coolify configuration backup (its DB + `/data`) | **not enabled** | **gap D1** — enable to R2/S3; Phase 3 depends on it | backup credentials |
-| CO-4 | Dev Coolify application behind `dev-astrolabio.samamba.dev` (SPEC §10.10) | script-provisioned (`infra/dev/provision-coolify-dev.sh`, `POST /applications/public`; not yet created — token scope pending Q5) | script-provisioned; settings normative per `DEPLOY.md` §1/§7 | `GOOGLE_GEOCODER_API_KEY` (from repo-root `.env` at provision time) |
+| CO-4 | ~~Dev Coolify application~~ **SUPERSEDED (2027-01-01):** script-created (`POST /applications/public`), live for hours, then SPEC §10.10 v2 moved previews onto the prod app — **pending deletion after first green preview**; `provision-coolify-dev.sh` removed (git history keeps its four live-run lessons: description charset, URL-shaped git_repository, project discovery, env-response leak) | — | delete after cutover | was: `GOOGLE_GEOCODER_API_KEY` (runtime) |
 | GH-1 | GitHub environment `AstrolabioSecrets` (4 secrets + 1 variable) | dashboard | checklist / `gh` script (Phase 4) | → `LOCAL-REFS.md` |
 | GH-2 | `deploy.yml` + `ci.yml` | already code ✅ | nothing to do | — |
 | GP-1 | GCP project, Geocoding API, restricted key | dashboard + `GCP.md` | documented runbook (exists) | `LOCAL-REFS.md` |
@@ -133,8 +133,8 @@ apply.
 ### 3.4 WAF custom rule (exact expression, placeholders only)
 
 ```text
-http.host eq "<HOOK_HOST>" and not ((http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST") or (http.request.uri.path eq "/api/v1/applications/<APP_UUID>" and http.request.method eq "PATCH") or (http.request.uri.path eq "/api/v1/applications/<DEV_APP_UUID>" and http.request.method eq "PATCH"))
-> As-code since 2027-01-01 (`infra/dev/main.tf`, CF-12): the expression is Tofu-owned — `var.prod_app_uuid` (correcting the live rule's typo'd 25-char uuid) + `var.dev_app_uuid` clause. Live rule imported with `enabled=false` preserved (enablement = owner decision).
+http.host eq "<HOOK_HOST>" and not ((http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST") or (http.request.uri.path eq "/api/v1/applications/<APP_UUID>" and http.request.method eq "PATCH"))
+> As-code since 2027-01-01 (`infra/dev/main.tf`, CF-12): the expression is Tofu-owned — `var.prod_app_uuid` corrects the live rule's typo'd 25-char uuid (the designed dev-PATCH clause was dropped the same day, pre-apply, when SPEC §10.10 v2 removed the dev app). Live rule imported with `enabled=false` preserved (enablement = owner decision).
 ```
 
 - Action: **Block**. The `http.host` condition is mandatory (rules are
@@ -270,3 +270,4 @@ weekly scheduled CI plan (drift detection, report-only).
 |---|---|---|
 | 0.1 | 2026-12-30 | Initial draft (Phases 0–2 scope) — **awaiting owner approval** |
 | 0.2 | 2027-01-01 | **First code slice (owner-approved dev scope):** `infra/dev/` — Tofu (cloudflare 5.30.0) managing CF-11 dev noindex transform + CF-12 hook-host WAF rule (imported, typo-corrected, dev-PATCH clause added, `enabled=false` preserved), `provision-coolify-dev.sh` for CO-4 (Coolify API `POST /applications/public`, DEPLOY §1/§7 settings, `--dry-run`), catalog rows CF-10..12 + CO-4. Tunnel route owner-managed (CF token has no tunnel scope). Plan: 1 add + 1 change, no apply yet. |
+| 0.3 | 2027-01-01 | **C-migration (native previews):** catalog reflects SPEC §10.10 v2 — CF-10 becomes the wildcard route (exact route removed by owner), CF-11 obsolete (Coolify-native preview noindex), CF-12 loses the never-applied dev clause (typo fix retained), CO-4 superseded (dev app pending deletion; provision script removed, lessons in git history). Tofu revised **before any apply** — first apply now carries only the WAF typo correction. |
