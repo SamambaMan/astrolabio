@@ -8,6 +8,71 @@ deploy target, and the image is platform-neutral (binds `0.0.0.0:$PORT`,
 
 ---
 
+## 0. Flow overview — development → CI → preview → release
+
+Every trigger, every player. Only public hostnames and tracked placeholders
+appear here; management-plane hosts, uuids and ports live exclusively in
+`LOCAL-REFS.md` (identifier hygiene, SPEC §10.7).
+
+```mermaid
+flowchart TB
+    subgraph AGENTS["OpenCode agents (SPEC §11)"]
+        COORD["coordinator<br/>branches · pushes · merges"]
+        EVAL["pr-evaluator<br/>gates + SPEC + code review<br/>verdict posted as PR comment"]
+        RESP["pr-responder<br/>triages PR comments →<br/>dispatches dev/test crew"]
+    end
+
+    subgraph GITHUB["GitHub (protected main: PR + 4 CI checks)"]
+        PR["Pull request"]
+        CI["ci.yml — 4 checks<br/>backend · oracle · frontend · image"]
+        PDNS["preview-dns.yml<br/>exact per-PR DNS record,<br/>deleted on close"]
+        MERGE["squash merge<br/>(one PR = one story)"]
+        TAG["deploy.yml<br/>trigger: tag vM.M ONLY"]
+    end
+
+    subgraph EDGE["Cloudflare edge"]
+        WAF{"WAF custom rule (Gate 2)<br/>host-scoped · exactly 3 patterns:<br/>release PATCH · release deploy POST ·<br/>PR webhook POST"}
+        BLOCK["everything else → 403<br/>(console, API, admin GETs)"]
+        DNSRECORD["dev-&lt;pr&gt;.samamba.dev<br/>CNAME → tunnel (proxied, Universal SSL)"]
+    end
+
+    subgraph COOLIFY["Coolify"]
+        PREV["preview deployment<br/>per PR branch · auto-cleanup on close<br/>X-Robots-Tag: noindex (native)"]
+        PROD["production app<br/>builds tags only"]
+    end
+
+    SITE["https://astrolabio.samamba.dev"]
+
+    COORD -->|"branch + push"| PR
+    PR --> CI
+    PR -->|"opened / synchronize / closed"| PDNS
+    PDNS -->|"CF API: create / delete"| DNSRECORD
+    PR -->|"pull_request webhook (HMAC)"| WAF
+    WAF -->|"pattern 3: allowed"| PREV
+    PREV -->|"preview URL in PR body"| COORD
+    EVAL -->|"ACCEPT / REQUEST-CHANGES"| PR
+    RESP -->|"pushed fixes"| PR
+    PR -->|"owner approves"| MERGE
+    MERGE -->|"closed event"| PDNS
+    MERGE -->|"closed event"| PREV
+    PDNS -.->|"record deleted"| GONE["teardown:<br/>record + preview gone"]
+    PREV -.->|"auto-cleanup"| GONE
+    MERGE -->|"push to main (no deploy)"| CI
+    OWNER["Owner"] -->|"git tag"| TAG
+    TAG -->|"patterns 1+2: PATCH + deploy POST"| WAF
+    WAF -->|"allowed"| PROD
+    PROD --> SITE
+    WAF -.-> BLOCK
+```
+
+**Reading the chart:** left-to-right = one PR's life (open → CI + DNS +
+preview → evaluate/comment loop → squash → both sides self-destruct);
+bottom = the only path to production (a version tag, through two of the
+three WAF patterns). Pushes to `main` run CI but deploy nothing (SPEC
+§10.9); previews are never indexed and never touch prod.
+
+---
+
 ## 1. Coolify settings (reproducible from this page alone)
 
 Create one application in Coolify pointing at the git repository and use:
