@@ -20,14 +20,7 @@ import type { BirthFormErrors, BirthFormField, BirthFormValues } from '../lib/va
 import { BackendUnavailable } from './BackendUnavailable';
 import { DstBanner } from './DstBanner';
 import { GeocodeSearch } from './GeocodeSearch';
-import {
-  cardClass,
-  errorClass,
-  hintClass,
-  inputClass,
-  inputErrorClass,
-  labelClass,
-} from './styles';
+import { errorClass, hintClass, inputClass, inputErrorClass, labelClass } from './styles';
 
 type ShareStatus = 'idle' | 'shared' | 'copied' | 'manual';
 
@@ -190,11 +183,7 @@ export function BirthInputPanel({
     errors[field] ? inputErrorClass : inputClass;
 
   return (
-    <section
-      aria-labelledby="birth-heading"
-      data-print="hide"
-      className={`${cardClass} p-4 sm:p-5`}
-    >
+    <section aria-labelledby="birth-heading" data-print="hide">
       <h2 id="birth-heading" className="font-display text-xl text-gold-200">
         {t('input.heading')}
       </h2>
