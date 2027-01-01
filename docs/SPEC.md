@@ -1104,7 +1104,10 @@ comments are the record).
   app → coordinator spawns `pr-responder` → it classifies and dispatches the
   crew → fixes land on the branch → push → evaluator re-reviews → repeat
   until `ACCEPT` + owner satisfied → owner approves/merges → the push to
-  `main` redeploys the dev slot (§10.10).
+  `main` redeploys the dev slot (§10.10). **Merge method = squash** (owner
+  rule 2027-01-01): one PR = one feature story = **one commit** on `main`
+  (repo settings enforce it: merge-commit and rebase disabled). The PR
+  body is the story; the squash commit carries it.
 - **Evaluator:** read-only judge (own model tier), fixes nothing, merges
   nothing, judges no UX taste (owner's domain); may spawn verification
   helpers only, never fixers; re-evaluates every head and verifies previous
@@ -1175,3 +1178,4 @@ comments are the record).
 | **1.34** | 2027-01-01 | **§11.6 PR evaluation protocol (owner):** two new crew roles — `pr-evaluator` (read-only judge, `muse-ember-1.1#max`, posts ACCEPT/REQUEST-CHANGES as gh PR reviews, may spawn verification helpers only) and `pr-responder` (dispatch-only orchestrator, `deepseek-v4.1-flash#high`, classifies owner comments [FIX/QUESTION/DESIGN/REJECT] and spawns the crew, DESIGN escalates). **All PR-stage communication = PR comments** (traceability). Roster 6→8. Pairs with protected `main` (PR + CI required, owner included) and the dev preview domain `dev-astrolabio.samamba.dev` (deploy machinery = next). |
 | **1.35** | 2027-01-01 | **§10.10 dev preview domain (owner):** fixed single dev slot `dev-astrolabio.samamba.dev`, latest-PR-wins — new `.github/workflows/deploy-dev.yml` (PR events + main pushes → PATCH dev app branch → deploy; same 2-call pattern + `AstrolabioSecrets` + new `COOLIFY_DEV_APP_UUID` var; global concurrency cancel-in-progress; fork PRs rejected). **`main` protected:** PR + 4 CI checks required, enforce_admins, no force-push (owner included; tags stay direct). Owner dashboard steps: create dev Coolify app + uuid var, WAF PATCH-path += dev uuid, dev-host noindex transform rule, tunnel route. Preview-before-merge pairs with §11.6 evaluator/responder loop. |
 | **1.36** | 2027-01-01 | **§11.6 deadlock rule (owner):** evaluator + responder must not take blind paths — unresolved disagreement (same finding twice, contradictory readings, ambiguous intent) → both post `ESCALATE` comments with positions + SPEC evidence and await the owner decision. Agent files updated accordingly. |
+| **1.37** | 2027-01-01 | **Squash-only merges (owner, standing rule):** every PR merges as ONE commit — one PR = one feature story; PR body carries the narrative. Enforced in repo settings (merge-commit + rebase disabled). Recorded in §11.6 loop; applies to coordinator merges going forward (PR #1 predated the rule — stays as-is). |
