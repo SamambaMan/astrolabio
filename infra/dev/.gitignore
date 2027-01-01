@@ -1,0 +1,11 @@
+# OpenTofu local state — contains secrets, treat like .env (INFRA §5).
+# NOTE: verified 2027-01-01 — the repo-root .gitignore has NO infra/tofu
+# entries, so this file is the coverage for this directory. Do not rely on
+# root patterns for tfstate.
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfvars
+!terraform.tfvars.example
+
+# COMMIT .terraform.lock.hcl (provider pinning) — never ignore it.
