@@ -271,6 +271,12 @@ create_payload = {
     "server_uuid": os.environ["PAY_SERVER_UUID"],
     "environment_name": os.environ["PAY_ENV_NAME"],
     "name": os.environ["PAY_APP_NAME"],
+    # health_check_enabled: false — Coolify's own healthcheck shells out to
+    # curl/wget INSIDE the container; the prod image has neither (it ships a
+    # python-based Docker HEALTHCHECK instead). First live run rolled back a
+    # healthy container as "unhealthy" for 395s until this matched prod
+    # reality (health_check_enabled=false — the actual prod setting, which
+    # docs/DEPLOY.md §1 wrongly describes as enabled).
     "description": "Astrolabio dev preview slot (SPEC 10.10) - latest PR wins, NOT production.",
     "git_repository": os.environ["PAY_GIT_REPOSITORY"],
     "git_branch": "main",
@@ -290,7 +296,7 @@ create_payload = {
     # Creation only; first deploy happens via workflow/owner after the
     # tunnel route (CF-10) and WAF apply (CF-12) are in place.
     "instant_deploy": False,
-    "health_check_enabled": True,
+    "health_check_enabled": false,
     "health_check_path": "/healthz",
     "health_check_method": "GET",
     "health_check_return_code": 200,
