@@ -1005,7 +1005,7 @@ workflow.
 
 ### 11.1 Agent roster & model tiers
 
-Tiers are assigned by **capability per responsibility**, not price. **Model IDs follow the active provider** — when the workspace provider changes (e.g. free tier → OpenCode Go, 2026-12-29), all six `model:` fields are re-mapped to equivalent tiers on the new provider (the tier assignments below reflect the OpenCode Go catalog).
+Tiers are assigned by **capability per responsibility**, not price. **Model IDs follow the active provider** — when the workspace provider changes (e.g. free tier → OpenCode Go, 2026-12-29), all eight `model:` fields are re-mapped to equivalent tiers on the new provider (the tier assignments below reflect the OpenCode Go catalog).
 
 | Agent | Responsibility | Model (OpenCode Go) | Edit permissions |
 |---|---|---|---|
@@ -1016,6 +1016,8 @@ Tiers are assigned by **capability per responsibility**, not price. **Model IDs 
 | `frontend-test` | lint + `tsc --noEmit` + vitest, component smoke tests | `hy4-flash#none` | Frontend test files only; shell allowed (npm scripts) |
 | `guard` | **Read-only** pre-commit safety check: deny-list/secrets/PII scan, data & LFS policy, full gate suite, AGPL containment, `gen:api` freshness (added 2026-12-29) | `deepseek-v4.1-flash-fast#low` | **Denied all edits** and all spawns; read-only shell (`git status/diff`, gates, hashing) |
 | `engineer` | Breaks contract impasses: refactors `openapi.yaml`, defines migration for both sides, cross-cutting fixes | `muse-ember-1.1#max` | Broad edit across backend + frontend + contract (only agent besides `architect` touching the contract) |
+| `pr-evaluator` | **Read-only PR judge** (§11.6): runs gates, SPEC compliance, standards sweep, code review; posts `ACCEPT`/`REQUEST-CHANGES` as GitHub PR reviews on every head | `muse-ember-1.1#max` | **Denied all edits**; subagents allowed as verification helpers only (never fixers) |
+| `pr-responder` | **PR iteration orchestrator** (§11.6): fetches owner/evaluator PR comments, classifies `[FIX · QUESTION · DESIGN · REJECT]`, dispatches dev/test agents, posts round summaries | `deepseek-v4.1-flash#high` | **Denied all edits** (dispatch-only); subagents allowed (devs + tests) |
 
 **Tier rationale:** a bad contract multiplies across both sides ⇒ architecture and impasse-resolution get the strongest model; app code needs solid-but-not-frontier capability; test authoring/execution is the most mechanical and benefits most from speed.
 
@@ -1058,6 +1060,33 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 - **Reindex eagerly:** indexing is cheap and quick — every agent reindexes after each unit of work it completes, as often as needed. A fresh index beats a stale reference.
 - **Coverage honesty:** `check_index_coverage` before negative/exhaustive claims; read/grep fallback for anything outside graph coverage (configs, literals, uncommitted new code); if MCP is unavailable in a session, agents must say so rather than fake indexed evidence.
 - Rationale: subagent sessions start with fresh context — graph lookups cost far fewer tokens than re-reading source, and eager reindexing keeps parallel agents consistent with each other's changes.
+
+### 11.6 PR evaluation protocol (added 2027-01-01)
+
+Two roles gate every pull request alongside the coordinator. **All PR-stage
+communication happens as GitHub PR comments** (owner decision: traceability —
+the PR is the single source of truth; chat relays are conveniences, the PR
+comments are the record).
+
+- **Loop:** coordinator creates branch → push → `gh pr create` (body: change
+  summary + SPEC refs) → `pr-evaluator` reviews the head → posts
+  `ACCEPT` or `REQUEST-CHANGES` (itemized `severity · file:line · fix`) →
+  ACCEPT triggers the dev preview deploy → owner comments from the GitHub
+  app → coordinator spawns `pr-responder` → it classifies and dispatches the
+  crew → fixes land on the branch → push → evaluator re-reviews → repeat
+  until `ACCEPT` + owner satisfied → owner approves/merges → dev mirror
+  follows `main`.
+- **Evaluator:** read-only judge (own model tier), fixes nothing, merges
+  nothing, judges no UX taste (owner's domain); may spawn verification
+  helpers only, never fixers; re-evaluates every head and verifies previous
+  findings were actually fixed.
+- **Responder:** dispatch-only (cheaper tier — judgment is classification,
+  not design); never edits code itself, never exceeds comment scope;
+  `[DESIGN]` comments **escalate to the coordinator** (SPEC amendment first);
+  posts one round-summary comment per iteration.
+- **`main` is protected** (PR + CI required — owner included; direct pushes
+  to `main` end with this protocol). Tags stay direct (releases remain the
+  owner's alone). Preview deploys ride the dev mirror branch (§10.10).
 
 ---
 
@@ -1108,3 +1137,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.31** | 2026-12-31 | **Sky strip v2.2 (§7.14-13, owner live feedback):** density — render only zodiac figure-endpoint stars (field carpet dropped); wrap bug — figure lines now unwrap segment endpoints as a pair inside the viewport clip (false full-width lines across the strip eliminated; property-tested invariant: no line spans more than its true angular length, incl. seam + pan cases). Frontend-only, contract unchanged. |
 | **1.32** | 2026-12-31 | **Sky strip v2.3 (§7.14-14, owner):** (a) ⓘ info button on the strip header → inline 5-bullet "how to read this" panel (en + pt-BR, print-hidden with the strip); (b) **auto share-anchor** — every successful chart writes `#c=<token>` via `replaceState` (reuses §7.10 codec + `shareValuesFromChart`; `share.ts` untouched/frozen) so refresh re-hydrates the chart; fragments still never reach the server. Frontend-only, contract unchanged. |
 | **1.33** | 2027-01-01 | **Sky strip v2.4 (§7.14-15, owner):** selection display decluttered — tooltip boxes removed for bodies and constellations (tap-emulated hover was covering the map); selected constellation renders NO label (gold band = legend); selected body renders only its name as plain text at the strip's bottom-left; star hover tooltip (name + mag) kept. Frontend-only, contract unchanged. |
+| **1.34** | 2027-01-01 | **§11.6 PR evaluation protocol (owner):** two new crew roles — `pr-evaluator` (read-only judge, `muse-ember-1.1#max`, posts ACCEPT/REQUEST-CHANGES as gh PR reviews, may spawn verification helpers only) and `pr-responder` (dispatch-only orchestrator, `deepseek-v4.1-flash#high`, classifies owner comments [FIX/QUESTION/DESIGN/REJECT] and spawns the crew, DESIGN escalates). **All PR-stage communication = PR comments** (traceability). Roster 6→8. Pairs with protected `main` (PR + CI required, owner included) and the dev preview domain `dev-astrolabio.samamba.dev` (deploy machinery = next). |
