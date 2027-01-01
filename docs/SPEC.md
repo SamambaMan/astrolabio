@@ -1010,9 +1010,14 @@ duplication, no drift (owner's reasoning: *"both apps are production apps"*).
 - **Flow:** PR opened/`synchronize`/`reopened` → GitHub **repository webhook**
   (`pull_request` events, HMAC secret — no GitHub App needed) → Coolify's
   manual-webhook endpoint → preview deployment of the PR head on the **same
-  prod app** → **`{{pr_id}}.dev-astrolabio.samamba.dev`** (URL template;
-  wildcard tunnel route `*.dev-astrolabio.samamba.dev` owner-created
-  2027-01-01, exact dev route removed). Owner eyeballs it on the phone →
+  prod app** → **`dev-{{pr_id}}.samamba.dev`** (URL template). One label
+  under the apex is a hard constraint: Cloudflare Universal SSL covers only
+  `samamba.dev` + `*.samamba.dev` — two-level preview hosts get no
+  certificate (TLS handshake failure, proven 2027-01-01). DNS = **exact
+  per-PR record created/deleted by `.github/workflows/preview-dns.yml`**
+  via CF API (owner rejected wildcard DNS as too exposed); tunnel side =
+  owner-edited wildcard route `*.samamba.dev` (inert unless DNS points at
+  it). Owner eyeballs it on the phone →
   **merge/close → Coolify auto-cleans** the preview (containers, volumes,
   networks). Pushes to `main` deploy nothing; tags → prod unchanged (§10.9).
 - **Noindex is native:** Coolify sends `X-Robots-Tag: noindex` on every
@@ -1044,7 +1049,8 @@ duplication, no drift (owner's reasoning: *"both apps are production apps"*).
 - **Owner setup (one-time, ~1h):** Coolify prod app → Webhooks page → set
   GitHub webhook secret (≥16 chars) + copy URL → GitHub repo → Settings →
   Webhooks → add (JSON, events: **Pull requests**) → Preview Deployments →
-  enable (Repository members only) + URL template `{{pr_id}}.dev-astrolabio.samamba.dev`
+  enable (Repository members only) + URL template `dev-{{pr_id}}.samamba.dev`
+  → repo secret `CF_API_TOKEN` (DNS:Edit) for preview-dns.yml
   → seed preview env group → after first green preview: delete the dev app.
 - **Verification:** test PR → preview resolves + `X-Robots-Tag: noindex`
   present + prod untouched → merge → preview container gone.
@@ -1122,7 +1128,8 @@ comments are the record).
 - **Loop:** coordinator creates branch → push → `gh pr create` (body: change
   summary + SPEC refs) → `pr-evaluator` reviews the head → posts
   `ACCEPT` or `REQUEST-CHANGES` (itemized `severity · file:line · fix`) →
-  every PR head gets a Coolify preview deployment at `{{pr_id}}.dev-astrolabio.samamba.dev` in parallel (§10.10 — preview gates visibility, ACCEPT gates quality) → owner comments from the GitHub
+  every PR head gets a Coolify preview deployment at `dev-<pr>.samamba.dev`
+  (exact record from preview-dns.yml) in parallel (§10.10 — preview gates visibility, ACCEPT gates quality) → owner comments from the GitHub
   app → coordinator spawns `pr-responder` → it classifies and dispatches the
   crew → fixes land on the branch → push → evaluator re-reviews → repeat
   until `ACCEPT` + owner satisfied → owner approves/merges → the preview is
@@ -1203,3 +1210,4 @@ comments are the record).
 | **1.37** | 2027-01-01 | **Squash-only merges (owner, standing rule):** every PR merges as ONE commit — one PR = one feature story; PR body carries the narrative. Enforced in repo settings (merge-commit + rebase disabled). Recorded in §11.6 loop; applies to coordinator merges going forward (PR #1 predated the rule — stays as-is). |
 | **1.38** | 2027-01-01 | **§10.10 v2 — Coolify native preview deployments (owner; spike-verified on v4.7.13 source, FEASIBLE-WITH-CAVEATS):** the fixed-slot model (v1, shipped in PR #1 hours earlier) is retired — same app for previews + prod, per-PR URL `{{pr_id}}.dev-astrolabio.samamba.dev` via wildcard tunnel route (owner-created; exact dev route removed), repository webhook trigger (no GitHub App), auto-cleanup on merge/close, Coolify-native preview noindex. Removed: `deploy-dev.yml`, `COOLIFY_DEV_APP_UUID`, provision script, dev app (post-cutover), planned WAF dev clause + noindex transform (never applied — Tofu revised pre-apply, CF-12 keeps typo fix only). Owner setup checklist in §10.10; caveats #13038/#13103/#9064 recorded. |
 | **1.39** | 2027-01-01 | **WAF Gate 2 reactivated (owner: "closed again, open given our patterns alone"):** CF-12 `enabled=true` via Tofu — three surviving patterns on the hook host (release deploy POST, prod app PATCH, GitHub PR webhook POST for §10.10 previews), typo'd 25th uuid char corrected. Live-probed: console+API GETs → edge 403; webhook 200; patterns reach origin; public site + previews untouched. the management-plane hostname (LOCAL-REFS-only) stays owner-closed 503. Side effects recorded: admin API reads via hook host now blocked (panel UI/pipeline logs instead); forensic restore of `data.cloudflare_zone` dropped by commit 1ef0a20 (CI lacks a Tofu-validate job — candidate gap). |
+| **1.40** | 2027-01-01 | **Flow diagram + §10.10 truth-alignment:** new `docs/DEPLOY.md` §0 — Mermaid chart of the whole dev/CI/CD/deploy flow (every trigger, every player; hygiene-checked: public hostnames + product names only). SPEC §10.10/§11.6 corrected to the FINAL preview shape after the TLS lesson: `dev-{{pr_id}}.samamba.dev` (one label = Universal SSL covers it), exact per-PR DNS via `preview-dns.yml` (wildcard DNS rejected by owner), tunnel wildcard route owner-edited. Historical changelog rows 1.34/1.35/1.38 keep the superseded designs on record. |
