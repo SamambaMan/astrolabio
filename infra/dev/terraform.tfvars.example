@@ -11,12 +11,8 @@ zone_name = "samamba.dev"
 # committed. Value lives only in LOCAL-REFS.md as HOOK_HOST.
 hook_host = "<HOOK_HOST>"
 
-dev_host = "dev-astrolabio.samamba.dev"
 
 # Not secret-classified, kept in the same placeholder style for consistency.
 # Real value: COOLIFY_APP_UUID GitHub variable on the AstrolabioSecrets env.
 prod_app_uuid = "<PROD_APP_UUID>"
 
-# UUID of the dev Coolify app AFTER provision-coolify-dev.sh creates it.
-# Also set as the COOLIFY_DEV_APP_UUID GitHub variable (AstrolabioSecrets).
-dev_app_uuid = "<DEV_APP_UUID>"
