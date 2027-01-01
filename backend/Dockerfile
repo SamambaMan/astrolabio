@@ -40,9 +40,9 @@ RUN npm run build
 
 # --------------------------------------------------------------------------
 # data: fetch + verify the vendored sky data (the only build-time network
-# step for data; depends ONLY on scripts/fetch_data.py + data/SHA256SUMS +
-# the two small committed data files so this ~120 MB layer is cached across
-# all code changes). de440.bsp is gitignored and fetched here (SPEC §5/§10.1).
+# step for data; depends ONLY on scripts/fetch_data.py + scripts/fetch_stars.py
+# + data/SHA256SUMS + the three small committed data files so this ~120 MB
+# layer is cached across all code changes). de440.bsp is gitignored and fetched here (SPEC §5/§10.1).
 # --------------------------------------------------------------------------
 FROM ${PYTHON_IMAGE} AS data
 WORKDIR /app/backend

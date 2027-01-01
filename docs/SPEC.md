@@ -1026,7 +1026,7 @@ duplication, no drift (owner's reasoning: *"both apps are production apps"*).
   it). Owner eyeballs it on the phone →
   **merge/close → Coolify auto-cleans** the preview (containers, volumes,
   networks). Pushes to `main` deploy nothing; tags → prod unchanged (§10.9).
-- **Noindex is native:** Coolify sends `X-Robots-Tag: noindex` on every
+- **Noindex is native:** Coolify sends `X-Robots-Tag: noindex, nofollow` on every
   preview domain (`docker.php` label generation) — no edge transform rule.
 - **No GitHub App:** manual repository webhook only ⇒ no auto PR comments —
   the coordinator posts the preview URL in the PR body. **`watch_paths` must

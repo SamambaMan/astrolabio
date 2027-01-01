@@ -169,7 +169,10 @@ Coolify app PATCH (webhook secret + `is_preview_deployments_enabled` +
 `dev-{{pr_id}}.samamba.dev` after the TLS lesson, changelog 1.40) · GitHub repository
 webhook (`pull_request`, HMAC secret in LOCAL-REFS — note: GitHub's API
 now rejects `name: "webhook"`, omit the field) · preview env group seeded
-(geocoder key) · PR #3 merged (squash) · dev app deletion pending first
-green preview. This PR is the end-to-end test of the webhook → preview
-cycle.
+(geocoder key) · repo secret `CF_API_TOKEN` set for preview-dns.yml ·
+preview deployments enabled with **Repository members only** access ·
+PR #3 merged (squash) · **dev app DELETED after the first green preview** ·
+end-to-end cycle verified on PRs #4/#5 (preview resolved with
+`X-Robots-Tag: noindex, nofollow`, merge → DNS record and container both
+auto-destroyed).
 
