@@ -1,8 +1,10 @@
 # Astrolabio Infrastructure Contract
 
-**Status: DRAFT v0.1 — NOT APPROVED.** No infrastructure code (`.tf`, bootstrap
-scripts, `verify.sh`) may be written until the owner reviews and approves this
-document. Same rule as `SPEC.md`: contract first, code second.
+**Status: DRAFT v0.4 — NOT APPROVED (v1 scope).** No infrastructure code
+beyond the owner-approved dev slice (`infra/dev/`, §11 rows 0.2–0.4) — no
+bootstrap scripts, no `verify.sh` — may be written until the owner reviews
+and approves this document. Same rule as
+`SPEC.md`: contract first, code second.
 
 **Purpose:** turn the hand-built production stack (built 2026-12-29 by owner
 clicks + assistant guidance) into a **rebuild system** — a description of the
@@ -212,8 +214,9 @@ edit THIS contract  →  agent regenerates/edits infra code  →  fmt + validate
 - **Contract and code never diverge silently:** a change to desired state
   starts here; a discovered drift starts as a contract question ("is reality
   wrong or is the contract wrong?").
-- CI runs `fmt`/`validate`/`plan` (read-only token) on PRs; **apply is never
-  automatic in v1**.
+- **CI (Phase 1 target):** `fmt`/`validate`/`plan` (read-only token) on PRs —
+  no Tofu job exists yet (the gap noted in SPEC §12 row 1.39); **apply is
+  never automatic in v1**.
 
 ---
 

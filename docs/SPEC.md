@@ -1,6 +1,6 @@
 # ASTROLABIO — Product & Technical Specification
 
-**Status:** **APPROVED** (2026-12-29; changelog current at **v1.15** — see §12). Implementation in progress per §11 workflow; milestones 1–3 + print/PDF shipped (container delivery verified end-to-end), Coolify/Cloudflare server setup next (owner-assisted).
+**Status:** **APPROVED** (2026-12-29; changelog current at **v1.40** — see §12). Implementation in progress per §11 workflow; live in production since 2026-12-29 (§12 row 1.16), releases through **`v3.0`**, CI gates + per-PR previews active (§10.5, §10.10).
 **Process:** Every change to this document is logged in §12. Decisions are marked `DECIDED`, proposals `PROPOSED`, unresolved items `OPEN` (see §9).
 
 ---
@@ -204,6 +204,7 @@ BirthInput {
 | IAU 1930 (Delporte) constellation boundaries, all 88, **B1875** | Sky regions (§3.3) | **DECIDED (Q6b):** VizieR VI/49 via `Bill-Gray/constbnd` (`constbnd.dat`, documented, Serpens/Ophiuchus fix) — vendored; provenance + license recorded in `data/LICENSE` |
 | JPL **DE440** binary ephemeris | Primary positions. **Exact vendored span: JD 2287184.5–2688976.5 = 1549-12-30 → 2650-01-25 UTC** (measured from the file, v1.3 — the JPL headline "1549–2650" overstates the tail; hence supported years **1550–2649**, §3.4/§6.1-1) | Vendored (`de440.bsp`, 119.8 MB); fetched only by the pinned, checksummed bootstrap script, never at runtime, never committed (exceeds hosting file limits) |
 | Chiron position table | Chiron (Q5) | **Vendored 2026-12-29, regenerated v1.3** (`chiron.csv`, monthly points): JPL Horizons quantity 31 (geocentric apparent ecliptic of date — matches §3.2), solution JPL#171 (data arc 1599-12-10 → 2500-12-31), coverage instants **1600-01-01 → 2500-12-31 UTC** with true-JD(0h) labels (v1.3 fixed a +0.5-day label bug in the bootstrap script; loader no longer applies a correction). Out-of-table → `chiron_unavailable_reason` (§6.1-11). Full provenance in file header + `data/LICENSE`. |
+| Yale Bright Star Catalog subset (mag ≤ 5) | Sky-strip stars (§7.14-4) | **Vendored 2026-12-31** (`stars_bsc5.csv`, **1,630 stars** — 272 with proper names; HR number, name, mag, J2000 FK5 RA/Dec): VizieR V/50 via `scripts/fetch_stars.py`, `SHA256SUMS`-pinned, committed like `chiron.csv`; provenance in `data/LICENSE` |
 | ΔT model | Time scale | Skyfield built-in (`delta_t`) |
 | IANA time zones | Wall-clock conversion | Python `zoneinfo` (stdlib) |
 | swisseph `.se1` ephemeris files | Dev/CI oracle only | Downloaded at test time, not shipped (§3.2) |
@@ -260,11 +261,14 @@ astrolabio/                      # repo root
 │   │   ├── ingresses.py         # Sun ingress root-finding + durations (§3.4)
 │   │   ├── houses.py            # self-implemented Asc/MC + Placidus/Koch/Regio/Campanus/Equal (§3.5.1–3.5.2)
 │   │   ├── chiron.py            # vendored Horizons-derived Chiron table + interpolation (§5)
+│   │   ├── stars.py             # vendored Yale BSC subset + epoch rotation (§7.14)
+│   │   ├── birth.py             # birth input resolution: tz/offset, DST flags (§3.6)
 │   │   ├── aspects.py           # aspect detection (§3.5.3)
 │   │   ├── dignities.py         # rulership tables, Ophiuchus `domicile: none` (§3.5.4)
 │   │   ├── chart.py             # natal chart assembly (facade)
-│   │   └── model.py             # dataclasses / pydantic models (§3.6)
-│   ├── data/                    # vendored: constbnd.dat, de440.bsp, chiron table, LICENSE
+│   │   ├── model.py             # dataclasses / pydantic models (§3.6)
+│   │   └── api/                 # thin FastAPI adapter (app, settings, geocode, schemas)
+│   ├── data/                    # vendored: constbnd.dat, de440.bsp, chiron table, star catalog, LICENSE
 │   └── tests/                   # §4 test matrix (swisseph = dev-only oracle)
 └── frontend/                    # web UI (§7)
 ```
@@ -696,8 +700,9 @@ tints + albedo glow, Moon detached).
    (owner: no star movement, no play button).
 2. **Variant B territories + hand-authored zodiac stick lines
    (amended 2026-12-31, owner post-v2.0):** the official 1930
-   boundaries as gold bands tiling the ecliptic (ARIES… VIRGO with
-   dashed dividers), **plus figure lines for the 13 signs** — owner:
+   boundaries as gold bands tiling the ecliptic — **all 13** signs,
+   full 360° (the mockup's window happened to show ARIES… VIRGO) —
+   with dashed dividers, **plus figure lines for the 13 signs** — owner:
    *"there are no lines for the signs constellations as we have seen in
    the mockup."* Lines = **our own rendition**, committed as
    `src/sky/zodiacLines.ts` (name-keyed segments resolved against the
@@ -847,13 +852,14 @@ astrolabio/
 │   ├── .python-version         # pinned by uv (lives with the uv project)
 │   ├── Dockerfile              # multi-stage: base → builder → prod | dev | test
 │   ├── src/astrolabio/         # pure core + FastAPI adapter (§6)
-│   ├── data/                   # vendored: constbnd.dat, de440.bsp, chiron table, LICENSE, SHA256SUMS
+│   ├── data/                   # vendored: constbnd.dat, de440.bsp, chiron table, star catalog, LICENSE, SHA256SUMS
 │   ├── scripts/fetch_data.py   # dev/CI bootstrap only — never runs at app runtime
+│   ├── scripts/fetch_stars.py  # star-catalog bootstrap/verify (§7.14-4) — build/CI only
 │   ├── scripts/check_agpl.py   # prod-image AGPL containment assertion (§10.5-4)
 │   ├── scripts/dev_entrypoint.sh # compose dev target: uvicorn --reload + Vite (§10.3)
 │   └── tests/
 └── frontend/
-    ├── package.json            # engines pinned (Node LTS), scripts: dev/build/lint/typecheck/gen:api
+    ├── package.json            # engines pinned (Node LTS), scripts: dev/build/lint/typecheck/test/gen:api
     ├── src/                    # Vite + React + TS (§10.4)
     └── dist/                   # build output → copied into backend prod image
     (frontend is built inside the backend Dockerfile multi-stage — no separate image)
@@ -878,7 +884,7 @@ astrolabio/
   - default/runtime: `fastapi`, `uvicorn`/`gunicorn`, `skyfield`, `pydantic`(+`pydantic-settings`) — nothing else.
   - `dev`: `ruff`, `mypy`, `pytest`, `pytest-cov`, `httpx` (FastAPI TestClient), `openapi-typescript` coordination.
   - `oracle`: `pyswisseph` — **test-only, never in prod image** (§10.1).
-- Standard commands (documented in README, used verbatim in CI):
+- Standard commands (documented in README; CI runs the frozen/`--check` variants):
   - `uv sync --group dev` · `uv run ruff check .` · `uv run ruff format .` · `uv run mypy src` · `uv run pytest`
 - Lint/format: **ruff** only (replaces flake8/isort/black). Type checking: **mypy** on `src/` (moderate strictness — `disallow_untyped_defs` on, ecosystem pragmatism over pedantry).
 - Tests: **pytest**; accuracy tests (§4) gated behind the `oracle` group and marked (`@pytest.mark.oracle`) so the default suite runs without AGPL deps.
@@ -905,24 +911,24 @@ The goal: **boring, overwhelmingly-documented tooling** so AI assistance and any
   - Vite = fastest zero-config-ish dev server; React = the largest ecosystem and the best AI-assistant coverage; TS catches API-shape mistakes at compile time.
   - No state library in v1 (React context/props suffice). **CSS: Tailwind CSS (DECIDED v0.6)** — pragmatic for a maintainer who is not a frontend specialist: consistent spacing/typography defaults, no design-system authoring burden; the chart-wheel SVG itself stays hand-authored (Tailwind covers chrome/layout, not wheel geometry).
   - React **function components + hooks only**; no class components, no Redux, no Next.js (we are not an SSR app — FastAPI serves static files).
-- **API types are generated, never hand-written:** `npm run gen:api` runs `openapi-typescript` against FastAPI's OpenAPI schema → `src/api/schema.ts`. CI fails if generated types are stale. This is the contract between §6 backend and UI.
+- **API types are generated, never hand-written:** `npm run gen:api` runs `openapi-typescript` against the hand-authored contract `backend/openapi.yaml` → `src/api/schema.ts` (never against FastAPI's generated schema — §6.1-14). CI fails if generated types are stale. This is the contract between §6 backend and UI.
 - **Quality gates (lightweight):** ESLint (typescript-eslint + react-hooks rules, *default configs*) + Prettier; `tsc --noEmit` typecheck; **Vitest** only for pure logic (wheel geometry, orb math, date/label formatting) — component smoke tests with Testing Library; **no E2E in v1** (Playwright is a v2 candidate).
 - **Dev/prod request symmetry:** in dev, Vite proxies `/api` → backend; in prod the built `dist/` is served by FastAPI (SPA fallback) ⇒ **same-origin, zero CORS configuration in production** (CORS exists only for the dev proxy edge case, restricted to localhost).
 - Pinned Node LTS via `engines` + `.nvmrc` (single source: `.nvmrc`, mirrored in `package.json`).
 
-### 10.5 Quality gates & CI (**implemented 2026-12-30** — `.github/workflows/ci.yml`, live on every push to main)
+### 10.5 Quality gates & CI (**implemented 2026-12-30** — `.github/workflows/ci.yml`, live on every push to main and every PR against it)
 
 Pipeline (GitHub Actions or equivalent), all runnable locally via compose `test` profile:
 1. `ruff check` + `ruff format --check` + `mypy`
 2. `pytest` (default suite) and `pytest -m oracle` (separate job — downloads `.se1` files, never ships them)
-3. frontend: `lint` + `typecheck` + `build` + `gen:api` freshness check
-4. `docker build` of the `prod` target + **AGPL-containment assertion** (prod image must fail `import swisseph`)
+3. frontend: `lint` + `typecheck` + `test` + `build` + `format:check` + `gen:api` freshness check
+4. `docker build` of **all three** targets (`prod` first, then `dev`, `test`) + **AGPL-containment assertion** (prod image must fail `import swisseph`)
 
 ### 10.6 Secrets & data integrity
 
-- Secrets (Google Geocoder key) via env vars only; `.env.example` documents every variable; `.env` git-ignored.
+- Secrets (Google Geocoder key) via env vars only; `.env.example` documents the runtime variables; `.env` git-ignored.
 - Vendored data carries a `SHA256SUMS` manifest verified at build; provenance citations in `data/LICENSE` (§5).
-- `scripts/fetch_data.py` is the *only* network-touching data tool, run manually/CI — never by the running app.
+- `scripts/fetch_data.py` and `scripts/fetch_stars.py` are the *only* network-touching data tools, run manually and at image build (`fetch_data.py` also in CI) — never by the running app.
 
 ### 10.7 Google Cloud integration — Geocoder proxy (Q8, specified 2026-12-29)
 
@@ -965,7 +971,7 @@ gates: `PATCH /api/v1/applications/<uuid>` setting `git_branch=<tag>`
 *label*, verified in v4.7.13 source; the ref comes from the Branch
 field, checked out via `git clone -b`, which accepts tags) →
 `POST /api/v1/deploy?uuid=<uuid>` (Deploy ability) → Coolify builds
-**that exact tag** → prod. The WAF allows exactly these two requests. `main` pushes do nothing
+**that exact tag** → prod. The WAF allows these two requests (plus GitHub's PR-webhook POST for previews, §10.10 — three patterns total, DEPLOY §8). `main` pushes do nothing
 (the old push-to-deploy webhook is disabled/removed).
 
 **Why GitHub can reach a LAN-only Coolify:** the call traverses a
@@ -973,7 +979,7 @@ Cloudflare Tunnel route (`<HOOK_HOST>` → loopback panel port; real hostname gi
 gated by **three independent controls**: (1) a Cloudflare Access
 self-hosted application with a **service-token-only** policy (no human
 login exists on this host — not even for the owner; browsers always get
-403), (2) a **WAF custom rule** allowing only the two release requests (`POST /api/v1/deploy` + `PATCH /api/v1/applications/<uuid>`) and
+403), (2) a **WAF custom rule** allowing the two release requests (`POST /api/v1/deploy` + `PATCH /api/v1/applications/<uuid>`) plus GitHub's PR-webhook POST (§10.10) and
 blocking everything else at the edge (Coolify unreachable and
 un-fingerprintable from the internet), (3) the Coolify API token
 itself. **No remote panel access, ever** — the panel stays LAN/SSH-local;
@@ -1020,7 +1026,7 @@ duplication, no drift (owner's reasoning: *"both apps are production apps"*).
   it). Owner eyeballs it on the phone →
   **merge/close → Coolify auto-cleans** the preview (containers, volumes,
   networks). Pushes to `main` deploy nothing; tags → prod unchanged (§10.9).
-- **Noindex is native:** Coolify sends `X-Robots-Tag: noindex` on every
+- **Noindex is native:** Coolify sends `X-Robots-Tag: noindex, nofollow` on every
   preview domain (`docker.php` label generation) — no edge transform rule.
 - **No GitHub App:** manual repository webhook only ⇒ no auto PR comments —
   the coordinator posts the preview URL in the PR body. **`watch_paths` must
@@ -1046,14 +1052,17 @@ duplication, no drift (owner's reasoning: *"both apps are production apps"*).
   checks required, `enforce_admins` (owner included), no force-push, no
   deletions. Direct pushes to `main` end with this section; **tags stay
   direct** (releases remain owner-only, §10.9 untouched).
-- **Owner setup (one-time, ~1h):** Coolify prod app → Webhooks page → set
-  GitHub webhook secret (≥16 chars) + copy URL → GitHub repo → Settings →
-  Webhooks → add (JSON, events: **Pull requests**) → Preview Deployments →
-  enable (Repository members only) + URL template `dev-{{pr_id}}.samamba.dev`
-  → repo secret `CF_API_TOKEN` (DNS:Edit) for preview-dns.yml
-  → seed preview env group → after first green preview: delete the dev app.
-- **Verification:** test PR → preview resolves + `X-Robots-Tag: noindex`
-  present + prod untouched → merge → preview container gone.
+- **Setup: EXECUTED 2027-01-01** (owner delegated the clicks; coordinator
+  did them via API — full record in `docs/DEV-ENV-PLAN.md` "Cutover
+  executed"): webhook secret + GitHub repo webhook (Pull requests) ✓ ·
+  Preview Deployments enabled (Repository members only) ✓ · URL template
+  `dev-{{pr_id}}.samamba.dev` ✓ · repo secret `CF_API_TOKEN` (DNS:Edit) ✓
+  · preview env group seeded ✓ · dev app deleted after first green
+  preview ✓.
+- **Verification: PASSED 2027-01-01** — test PR cycle: preview resolved at
+  `https://dev-<pr>.samamba.dev` with `X-Robots-Tag: noindex, nofollow`,
+  prod untouched, merge → DNS record **and** preview container both
+  auto-destroyed (observed on PRs #4/#5).
 
 
 ## 11. Agentic Development Workflow (OpenCode orchestration)
@@ -1062,7 +1071,7 @@ duplication, no drift (owner's reasoning: *"both apps are production apps"*).
 
 ### 11.1 Agent roster & model tiers
 
-Tiers are assigned by **capability per responsibility**, not price. **Model IDs follow the active provider** — when the workspace provider changes (e.g. free tier → OpenCode Go, 2026-12-29), all eight `model:` fields are re-mapped to equivalent tiers on the new provider (the tier assignments below reflect the OpenCode Go catalog).
+Tiers are assigned by **capability per responsibility**, not price. **Model IDs follow the active provider** — when the workspace provider changes (e.g. free tier → OpenCode Go, 2026-12-29), all nine `model:` fields are re-mapped to equivalent tiers on the new provider (the tier assignments below reflect the OpenCode Go catalog).
 
 | Agent | Responsibility | Model (OpenCode Go) | Edit permissions |
 |---|---|---|---|
@@ -1092,7 +1101,7 @@ Tiers are assigned by **capability per responsibility**, not price. **Model IDs 
 - `engineer` is spawned only by the coordinator (never by a dev — it would be self-dealing on the contract).
 - **Session/model stickiness (lesson 2026-12-29):** follow-up messages to a session created *before* a provider/model switch keep the old model (and its exhausted quota). After any provider change, **respawn fresh sessions** with a self-contained brief instead of resuming old ones.
 
-### 11.4 Configuration artifacts (**created 2026-12-29 upon §11 approval**)
+### 11.4 Configuration artifacts (**created 2026-12-29 upon §11 approval**; `pr-evaluator`/`pr-responder` added 2027-01-01, §11.6)
 
 ```text
 .opencode/
@@ -1104,7 +1113,9 @@ Tiers are assigned by **capability per responsibility**, not price. **Model IDs 
     ├── frontend-dev.md
     ├── frontend-test.md
     ├── engineer.md
-    └── guard.md               # read-only pre-commit check (§11.1)
+    ├── guard.md               # read-only pre-commit check (§11.1)
+    ├── pr-evaluator.md        # read-only PR judge (§11.6)
+    └── pr-responder.md        # PR iteration orchestrator (§11.6)
 ```
 
 Frontmatter per agent: `description`, `mode: subagent`, `model`, `permissions` (edit/shell allow-deny per §11.1), `steps`, `color`. System prompt (body) references SPEC sections by number so agents read the authoritative source.
