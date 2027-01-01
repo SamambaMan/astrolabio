@@ -9,6 +9,7 @@ import en from '../locales/en.json';
 import {
   BODY_HIT_RADIUS,
   DRAG_SUPPRESS_THRESHOLD_PX,
+  SKY_HEIGHT,
   SKY_PIXELS_PER_DEGREE,
 } from '../sky/geometry';
 import { BODY_TINTS } from '../sky/bodyStyle';
@@ -102,7 +103,7 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     );
   });
 
-  it('draws only figure-endpoint stars with magnitude radius/glow and hover tooltip (name or HR fallback)', () => {
+  it('draws only figure-endpoint stars with magnitude radius/glow and hover info (name or HR fallback)', () => {
     renderStrip();
 
     // Hamal is an Aries figure endpoint inside the 0–140° window.
@@ -117,11 +118,17 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(screen.queryByTestId('sky-star-5056')).not.toBeInTheDocument();
 
     fireEvent.mouseEnter(hamal);
-    const tooltip = screen.getByTestId('sky-tooltip-star');
-    expect(tooltip).toHaveTextContent('Hamal');
-    expect(tooltip).toHaveTextContent('Magnitude');
-    expect(tooltip.textContent).toContain('2.00');
+    const starInfo = screen.getByTestId('sky-star-info');
+    // Plain SVG text at the bottom-left corner, never a box (SPEC §7.14-15).
+    expect(starInfo.tagName.toLowerCase()).toBe('text');
+    expect(starInfo).toHaveAttribute('data-print', 'hide');
+    expect(starInfo).toHaveTextContent('Hamal · 2.00');
+    expect(starInfo).toHaveAttribute('x', '12');
+    expect(starInfo).toHaveAttribute('y', String(SKY_HEIGHT - 34));
+    expect(starInfo).toHaveAttribute('fill', '#f8fafc');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     fireEvent.mouseLeave(hamal);
+    expect(screen.queryByTestId('sky-star-info')).not.toBeInTheDocument();
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
 
     // A null-named star that is a figure endpoint falls back to the HR catalog id.
@@ -145,8 +152,8 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     renderStrip({ chart: unnamedChart });
     const unnamed = screen.getByTestId('sky-star-1346');
     fireEvent.mouseEnter(unnamed);
-    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('HR 1346');
-    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('2.50');
+    expect(screen.getByTestId('sky-star-info')).toHaveTextContent('HR 1346 · 2.50');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
   });
 
   it('drops field stars not used by any resolved figure segment (SPEC §7.14-13a)', () => {
@@ -321,6 +328,34 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(screen.getAllByTestId(/^sky-selected-body-name$/)).toHaveLength(1);
   });
 
+  it('shows star hover info as plain text stacked above the selected body name (SPEC §7.14-15)', () => {
+    renderStrip({ selectedBody: 'chiron' });
+
+    const hamal = screen.getByTestId('sky-star-617');
+    fireEvent.mouseEnter(hamal);
+
+    const starInfo = screen.getByTestId('sky-star-info');
+    const bodyName = screen.getByTestId('sky-selected-body-name');
+    const footnote = screen.getByTestId('sky-moon-footnote');
+    expect(starInfo.tagName.toLowerCase()).toBe('text');
+    expect(starInfo).toHaveTextContent('Hamal · 2.00');
+    expect(bodyName).toHaveTextContent('Chiron');
+
+    // Bottom-left stack, top to bottom: star info (-52) → body name (-34) → footnote (-12).
+    expect(starInfo).toHaveAttribute('y', String(SKY_HEIGHT - 52));
+    expect(bodyName).toHaveAttribute('y', String(SKY_HEIGHT - 34));
+    expect(footnote).toHaveAttribute('y', String(SKY_HEIGHT - 12));
+    expect(Number(starInfo.getAttribute('y'))).toBeLessThan(Number(bodyName.getAttribute('y')));
+    expect(Number(bodyName.getAttribute('y'))).toBeLessThan(Number(footnote.getAttribute('y')));
+
+    // No box of any kind, and leaving the star restores the body-only label.
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+    fireEvent.mouseLeave(hamal);
+    expect(screen.queryByTestId('sky-star-info')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sky-selected-body-name')).toHaveTextContent('Chiron');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+  });
+
   it('shows no selection label for a selected constellation (SPEC §7.14-15)', () => {
     renderStrip({ selectedConstellation: 'aries' });
 
@@ -368,12 +403,14 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     expect(screen.queryByTestId('sky-selected-body-name')).not.toBeInTheDocument();
 
-    // Star hover tooltip still works alongside selection.
+    // Star hover info still works alongside selection — plain text, no box.
     const hamal = screen.getByTestId('sky-star-617');
     fireEvent.mouseEnter(hamal);
-    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('Hamal');
-    fireEvent.mouseLeave(hamal);
+    expect(screen.getByTestId('sky-star-info')).toHaveTextContent('Hamal · 2.00');
+    expect(screen.getByTestId('sky-star-info')).toHaveAttribute('y', String(SKY_HEIGHT - 34));
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+    fireEvent.mouseLeave(hamal);
+    expect(screen.queryByTestId('sky-star-info')).not.toBeInTheDocument();
   });
 
   it('reflects selected body/constellation props as highlighted DOM state', () => {

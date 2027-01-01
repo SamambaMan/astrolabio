@@ -115,7 +115,7 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     expect(screen.getByTestId('wheel-sector-aries')).toHaveAttribute('data-selected', 'true');
   });
 
-  it('keeps sky hover local (star tooltip only, never selection/cross-view) and clears on Esc/outside click', async () => {
+  it('keeps sky hover local (star info text only, never selection/cross-view) and clears on Esc/outside click', async () => {
     await renderApp();
     const rowSun = screen.getByTestId('position-row-sun');
     fireEvent.click(rowSun);
@@ -131,13 +131,15 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     expect(screen.getByTestId('wheel-body-chiron')).toHaveAttribute('data-active', 'false');
     fireEvent.mouseLeave(skyChiron);
 
-    // Star hover still gives the local tooltip (name + magnitude), selection untouched.
+    // Star hover still gives the local plain-text info (name · magnitude), selection untouched.
     const hamal = screen.getByTestId('sky-star-617');
     fireEvent.mouseEnter(hamal);
-    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('Hamal');
+    expect(screen.getByTestId('sky-star-info')).toHaveTextContent('Hamal · 2.00');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     expect(rowSun).toHaveAttribute('data-selected', 'true');
     expect(screen.getByTestId('wheel-body-chiron')).toHaveAttribute('data-active', 'false');
     fireEvent.mouseLeave(hamal);
+    expect(screen.queryByTestId('sky-star-info')).not.toBeInTheDocument();
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
 
     // Hovering a wheel body does not leak into the sky strip.
