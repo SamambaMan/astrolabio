@@ -66,7 +66,7 @@ ENV_FILE="${ENV_FILE:-$REPO_ROOT/.env}"
 # uuid comes from env or LOCAL-REFS (COOLIFY_APP_UUID=) — never from this file
 PROD_APP_UUID="${PROD_APP_UUID:-$(grep -E '^COOLIFY_APP_UUID=' "$LOCAL_REFS_FILE" 2>/dev/null | tail -n 1 | cut -d= -f2-)}"
 APP_NAME="${APP_NAME:-astrolabio-dev}"
-GIT_REPOSITORY="${GIT_REPOSITORY:-SamambaMan/astrolabio}"
+GIT_REPOSITORY="${GIT_REPOSITORY:-https://github.com/SamambaMan/astrolabio}"
 COOLIFY_ENVIRONMENT_NAME="${COOLIFY_ENVIRONMENT_NAME:-production}"
 DEV_DOMAIN="https://dev-astrolabio.samamba.dev"
 
@@ -176,6 +176,10 @@ PYEOF
 
 # ── Discovery (best-effort; needs token `read` ability or env overrides) ────
 PROJECT_UUID="${COOLIFY_PROJECT_UUID:-}"
+# LOCAL-REFS fallback: the single-app response shape omits project_uuid for
+# all-resources tokens (observed 2027-01-01), and /projects is ambiguous on
+# multi-project instances — record the known project locally instead.
+[ -n "$PROJECT_UUID" ] || PROJECT_UUID="$(load_from_local_refs COOLIFY_PROJECT_UUID)"
 SERVER_UUID="${COOLIFY_SERVER_UUID:-}"
 DESTINATION_UUID="${COOLIFY_DESTINATION_UUID:-}"
 
@@ -267,7 +271,7 @@ create_payload = {
     "server_uuid": os.environ["PAY_SERVER_UUID"],
     "environment_name": os.environ["PAY_ENV_NAME"],
     "name": os.environ["PAY_APP_NAME"],
-    "description": "Astrolabio dev preview slot (SPEC 10.10) - latest PR wins; NOT production.",
+    "description": "Astrolabio dev preview slot (SPEC 10.10) - latest PR wins, NOT production.",
     "git_repository": os.environ["PAY_GIT_REPOSITORY"],
     "git_branch": "main",
     "build_pack": "dockerfile",
@@ -356,14 +360,34 @@ if [ -z "$DEV_APP_UUID" ]; then
 fi
 echo "Created dev application uuid: $DEV_APP_UUID"
 
+
+# Redact secret-shaped values from Coolify env responses before printing —
+# the API echoes value/real_value in plaintext (leaked once, 2027-01-01; fixed).
+redact_env_body() {
+  python3 -c '
+import json, re, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.stdin.seek(0) if False else None
+    print("<unparseable response>"); sys.exit(0)
+items = data if isinstance(data, list) else [data]
+for item in items:
+    if isinstance(item, dict) and re.search(r"SECRET|TOKEN|KEY|PASSWORD", str(item.get("key", "")), re.I):
+        item["value"] = "<redacted>"
+        item["real_value"] = "<redacted>"
+print(json.dumps(data))
+'
+}
+
 echo "Setting env vars (PATCH /api/v1/applications/$DEV_APP_UUID/envs/bulk)..."
 if ! env_body="$(api_request PATCH "/api/v1/applications/${DEV_APP_UUID}/envs/bulk" "$WORKDIR/envs.json")"; then
   echo "ERROR: env bulk-set failed. Coolify response body:" >&2
-  printf '%s\n' "$env_body" >&2
+  printf '%s\n' "$env_body" | redact_env_body >&2
   echo "The application EXISTS (uuid above); re-run only the env step manually via the same endpoint, do not recreate the app." >&2
   exit 1
 fi
-printf '%s\n' "$env_body"
+printf '%s\n' "$env_body" | redact_env_body
 
 cat <<EOF
 Done. Next (owner):
