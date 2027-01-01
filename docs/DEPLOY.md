@@ -354,19 +354,27 @@ git tag v1.2 && git push origin v1.2
      login path to the panel. Service-token-only means every browser gets
      403, permanently.
 
-2. **WAF custom rule (Gate 2)** — zone `samamba.dev` → **Security** →
-   **Security rules** (or WAF) → **Custom rules** → Create rule:
-   - Expression (Expression Editor, raw — one line; substitute both
-     `<HOOK_HOST>` and `<APP_UUID>`):
-     `http.host eq "<HOOK_HOST>" and not ((http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST") or (http.request.uri.path eq "/api/v1/applications/<APP_UUID>" and http.request.method eq "PATCH"))`
-   - Action: **Block**
+2. **WAF custom rule (Gate 2)** — **managed as code since 2027-01-01**
+   (`infra/dev/main.tf`, catalog CF-12; the dashboard create-path below is
+   the historical/manual reference):
+   - Expression (substitute `<HOOK_HOST>` and `<APP_UUID>`; the live rule
+     carried a typo'd 25-char app uuid — stray trailing `i`, harmless only
+     while disabled — corrected in code at reactivation):
+     `http.host eq "<HOOK_HOST>" and not ((http.request.uri.path eq "/api/v1/deploy" and http.request.method eq "POST") or (http.request.uri.path eq "/api/v1/applications/<APP_UUID>" and http.request.method eq "PATCH") or (http.request.uri.path eq "/webhooks/source/github/events/manual" and http.request.method eq "POST"))`
+   - Action: **Block** · **Enabled 2027-01-01** (owner: "console and API
+     must be closed again and open given our patterns alone").
    - ⚠️ The `http.host` condition is **mandatory**: Custom Rules are
      zone-wide, and without it this rule would block
      `astrolabio.samamba.dev` (your whole site) too.
-   - Exactly **two** requests survive on this host: the deploy POST and
-     the app-branch PATCH (release calls only) — panel UI, `/login`,
-     every other API path dies at the edge; Coolify is unreachable and
-     un-fingerprintable from the internet.
+   - Exactly **three** requests survive on this host: the deploy POST, the
+     app-branch PATCH (release calls), and **GitHub's PR webhook POST**
+     (preview deployments, SPEC §10.10 v2) — panel UI, `/login`, every
+     other API path (including admin GETs) dies at the edge as 403;
+     Coolify is unreachable and un-fingerprintable from the internet.
+     Admin reads: panel UI, or the pipeline logs. The separate management-plane
+     hostname (LOCAL-REFS only) stays owner-closed with a 503 (leave as
+     is) — FQDNs are for integrations; admin goes via `webserver` on the
+     local network.
 
 3. **Tunnel route (the hook)** — Cloudflare → Networking → Tunnels →
    your tunnel → Routes → Add route (Published Application):
