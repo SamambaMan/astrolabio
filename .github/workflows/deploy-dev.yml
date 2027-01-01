@@ -1,0 +1,118 @@
+# Dev preview pipeline (SPEC §10.10): every PR deploys its branch to the
+# fixed dev app/domain — preview BEFORE merge (owner decision 2027-01-01).
+# Pushes to main also redeploy the dev app (dev = newest anything).
+#
+# Same proven 2-call pattern as deploy.yml (see its header for why): PATCH
+# the dev app's git_branch to the ref, then POST deploy by uuid. Latest-wins:
+# ONE global concurrency group with cancel-in-progress — a newer PR event
+# supersedes an in-flight dev build, matching the owner's "latest pr change
+# wins" rule for solo development.
+#
+# Required GitHub configuration — GitHub environment `AstrolabioSecrets`:
+#   Secrets:  COOLIFY_URL, COOLIFY_API_TOKEN (Deploy + Write),
+#             CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET   (shared with deploy.yml)
+#   Variable: COOLIFY_DEV_APP_UUID  (the dev Coolify application)
+name: deploy-dev
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  coolify:
+    name: Deploy ref to dev Coolify app
+    runs-on: ubuntu-latest
+    environment: AstrolabioSecrets
+    # Global serial queue: latest event wins (solo dev, one dev slot).
+    concurrency:
+      group: dev-deploy
+      cancel-in-progress: true
+    steps:
+      - name: Resolve the ref to deploy
+        id: ref
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PUSH_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            # Same-repo branches only: Coolify clones from this repository,
+            # fork heads would need a fetch the git_branch field can't express.
+            if [ "$PR_HEAD_REPO" != "${GITHUB_REPOSITORY}" ]; then
+              echo "::error::Fork PRs are not deployable to the dev slot (solo repo — unexpected)"
+              exit 1
+            fi
+            REF="$PR_HEAD_REF"
+          else
+            REF="$PUSH_REF"
+          fi
+          if ! printf '%s' "$REF" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+            echo "::error::Ref '$REF' has unexpected characters"
+            exit 1
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Deploying ref: $REF"
+
+      - name: Check configuration
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_DEV_APP_UUID: ${{ vars.COOLIFY_DEV_APP_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for v in COOLIFY_URL COOLIFY_API_TOKEN COOLIFY_DEV_APP_UUID CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; do
+            if [ -z "${!v}" ]; then echo "::error::$v is not configured"; missing=1; fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+          echo "All five credentials resolved from AstrolabioSecrets."
+
+      - name: Point the dev application at the ref (git_branch)
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_DEV_APP_UUID: ${{ vars.COOLIFY_DEV_APP_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          curl -fsS --fail-with-body --max-time 30 --retry 2 -X PATCH \
+            -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            -H "Content-Type: application/json" \
+            -H "Accept: application/json" \
+            --data "{\"git_branch\":\"${REF}\"}" \
+            "${COOLIFY_URL}/api/v1/applications/${COOLIFY_DEV_APP_UUID}"
+          echo
+          echo "Dev app now tracks ${REF}"
+
+      - name: Trigger the Coolify deploy
+        env:
+          COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
+          COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
+          COOLIFY_DEV_APP_UUID: ${{ vars.COOLIFY_DEV_APP_UUID }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          REF: ${{ steps.ref.outputs.ref }}
+        run: |
+          set -euo pipefail
+          resp=$(curl -fsS --fail-with-body --max-time 30 --retry 2 -X POST \
+            -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            "${COOLIFY_URL}/api/v1/deploy?uuid=${COOLIFY_DEV_APP_UUID}")
+          echo "$resp"
+          echo
+          echo "Dev deploy of ${REF} queued."

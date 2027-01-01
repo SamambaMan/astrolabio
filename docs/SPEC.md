@@ -999,6 +999,35 @@ same API/UI) are documented in `docs/DEPLOY.md` §8. Future: pre-tag CI
 gates (§10.5 pipeline) can be added as a prerequisite job in the same
 workflow.
 
+### 10.10 Dev preview domain (added 2027-01-01, owner)
+
+**One fixed dev slot, latest PR wins** (owner, solo development): a single
+Coolify app behind **`dev-astrolabio.samamba.dev`** previews code *before*
+merge — the owner eyes every change on his phone before approving.
+
+- **Flow:** PR opened/updated (or push to `main`) → `.github/workflows/
+  deploy-dev.yml` → same proven 2-call pattern as §10.9 (PATCH the dev
+  app's `git_branch` → POST deploy by uuid), reusing the `AstrolabioSecrets`
+  environment + new variable `COOLIFY_DEV_APP_UUID`. One global concurrency
+  group with cancel-in-progress = **latest event wins** (solo rule).
+- **Order:** evaluator `ACCEPT` (§11.6) gates quality; the dev deploy gates
+  *visibility* — both run on every PR head; the owner's merge is the ship
+  decision. Fork PRs are rejected (solo repo; Coolify clones same-repo
+  branches only).
+- **`main` protection (owner decision 2027-01-01):** PR + the four CI
+  checks required, `enforce_admins` (owner included), no force-push, no
+  deletions. Direct pushes to `main` end with this section; **tags stay
+  direct** (releases remain owner-only, §10.9 untouched).
+- **WAF expression:** the §10.9 hook-host rule hardcodes the *prod* app
+  uuid — the dev app's uuid must be added to the allowed PATCH path
+  (owner dashboard edit; expression keeps host + method scoping).
+- **De-index:** the dev host must never be indexed (duplicate content) —
+  edge `X-Robots-Tag: noindex` transform rule on `dev-astrolabio.*`
+  (owner dashboard; INFRA catalog backfill).
+- **Tunnel:** one route added to the existing tunnel (§10.9 doctrine:
+  add subdomains, never tunnels).
+- Prod pipeline (§10.9) untouched by this section.
+
 ## 11. Agentic Development Workflow (OpenCode orchestration)
 
 > Ratified 2026-12-29. This session is the **coordinator**: it owns sequencing, milestone reporting to the user, and escalation; subagents own execution. All subagents run in OpenCode (`mode: subagent`), configured as Markdown files in `.opencode/agents/`.
@@ -1071,7 +1100,7 @@ comments are the record).
 - **Loop:** coordinator creates branch → push → `gh pr create` (body: change
   summary + SPEC refs) → `pr-evaluator` reviews the head → posts
   `ACCEPT` or `REQUEST-CHANGES` (itemized `severity · file:line · fix`) →
-  ACCEPT triggers the dev preview deploy → owner comments from the GitHub
+  every PR head auto-deploys to the dev slot in parallel (§10.10 — deploy gates visibility, ACCEPT gates quality) → owner comments from the GitHub
   app → coordinator spawns `pr-responder` → it classifies and dispatches the
   crew → fixes land on the branch → push → evaluator re-reviews → repeat
   until `ACCEPT` + owner satisfied → owner approves/merges → dev mirror
@@ -1086,7 +1115,7 @@ comments are the record).
   posts one round-summary comment per iteration.
 - **`main` is protected** (PR + CI required — owner included; direct pushes
   to `main` end with this protocol). Tags stay direct (releases remain the
-  owner's alone). Preview deploys ride the dev mirror branch (§10.10).
+  owner's alone). Preview deploys ride the dev slot (§10.10).
 
 ---
 
@@ -1138,3 +1167,4 @@ comments are the record).
 | **1.32** | 2026-12-31 | **Sky strip v2.3 (§7.14-14, owner):** (a) ⓘ info button on the strip header → inline 5-bullet "how to read this" panel (en + pt-BR, print-hidden with the strip); (b) **auto share-anchor** — every successful chart writes `#c=<token>` via `replaceState` (reuses §7.10 codec + `shareValuesFromChart`; `share.ts` untouched/frozen) so refresh re-hydrates the chart; fragments still never reach the server. Frontend-only, contract unchanged. |
 | **1.33** | 2027-01-01 | **Sky strip v2.4 (§7.14-15, owner):** selection display decluttered — tooltip boxes removed for bodies and constellations (tap-emulated hover was covering the map); selected constellation renders NO label (gold band = legend); selected body renders only its name as plain text at the strip's bottom-left; star hover tooltip (name + mag) kept. Frontend-only, contract unchanged. |
 | **1.34** | 2027-01-01 | **§11.6 PR evaluation protocol (owner):** two new crew roles — `pr-evaluator` (read-only judge, `muse-ember-1.1#max`, posts ACCEPT/REQUEST-CHANGES as gh PR reviews, may spawn verification helpers only) and `pr-responder` (dispatch-only orchestrator, `deepseek-v4.1-flash#high`, classifies owner comments [FIX/QUESTION/DESIGN/REJECT] and spawns the crew, DESIGN escalates). **All PR-stage communication = PR comments** (traceability). Roster 6→8. Pairs with protected `main` (PR + CI required, owner included) and the dev preview domain `dev-astrolabio.samamba.dev` (deploy machinery = next). |
+| **1.35** | 2027-01-01 | **§10.10 dev preview domain (owner):** fixed single dev slot `dev-astrolabio.samamba.dev`, latest-PR-wins — new `.github/workflows/deploy-dev.yml` (PR events + main pushes → PATCH dev app branch → deploy; same 2-call pattern + `AstrolabioSecrets` + new `COOLIFY_DEV_APP_UUID` var; global concurrency cancel-in-progress; fork PRs rejected). **`main` protected:** PR + 4 CI checks required, enforce_admins, no force-push (owner included; tags stay direct). Owner dashboard steps: create dev Coolify app + uuid var, WAF PATCH-path += dev uuid, dev-host noindex transform rule, tunnel route. Preview-before-merge pairs with §11.6 evaluator/responder loop. |
