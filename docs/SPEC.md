@@ -783,6 +783,15 @@ tints + albedo glow, Moon detached).
     the same token; privacy unchanged (fragment never leaves the
     browser, §7.10); **`share.ts` stays frozen** — read-only use.
 
+15. **Selection display = no boxes (post-v2.3, owner):** the tooltip
+    box over the strip hides the sky on tap. New rules: **constellation
+    selected → no label at all** (the gold band is already the legend);
+    **body selected → plain text name at the bottom-left corner** of the
+    strip, no box, no background panel. Body/constellation hover-tooltip
+    boxes removed entirely (tap = hover on touch); **star hover tooltip
+    stays** (name + magnitude — never objected to). Desktop hover on
+    bands/bodies shows nothing — selection is the feedback.
+
 ## 8. Non-Goals (v1)
 
 - Transits, secondary progressions, solar arcs (v2 candidate).
@@ -1098,3 +1107,4 @@ All agents (and the coordinator) use the **codebase-memory-mcp** knowledge graph
 | **1.30** | 2026-12-31 | **Sky strip v2.1 fixes (§7.14 amendments, owner live feedback):** (a) **zodiac stick lines in** — §7.14-2 amended: 13 signs get figure lines, our own name-keyed rendition in `src/sky/zodiacLines.ts` resolved against the vendored BSC (no third-party dataset; missing names drop segments; lines clickable → constellation selection); off-plane lines stay excluded. (b) **phone selection fix** (§7.14-12): invisible r16 hit circles on bodies + drag-suppress threshold 4→10px — tap jitter was swallowing planet/Sun clicks (bands survived by size). Frontend-only, contract unchanged. |
 | **1.31** | 2026-12-31 | **Sky strip v2.2 (§7.14-13, owner live feedback):** density — render only zodiac figure-endpoint stars (field carpet dropped); wrap bug — figure lines now unwrap segment endpoints as a pair inside the viewport clip (false full-width lines across the strip eliminated; property-tested invariant: no line spans more than its true angular length, incl. seam + pan cases). Frontend-only, contract unchanged. |
 | **1.32** | 2026-12-31 | **Sky strip v2.3 (§7.14-14, owner):** (a) ⓘ info button on the strip header → inline 5-bullet "how to read this" panel (en + pt-BR, print-hidden with the strip); (b) **auto share-anchor** — every successful chart writes `#c=<token>` via `replaceState` (reuses §7.10 codec + `shareValuesFromChart`; `share.ts` untouched/frozen) so refresh re-hydrates the chart; fragments still never reach the server. Frontend-only, contract unchanged. |
+| **1.33** | 2027-01-01 | **Sky strip v2.4 (§7.14-15, owner):** selection display decluttered — tooltip boxes removed for bodies and constellations (tap-emulated hover was covering the map); selected constellation renders NO label (gold band = legend); selected body renders only its name as plain text at the strip's bottom-left; star hover tooltip (name + mag) kept. Frontend-only, contract unchanged. |

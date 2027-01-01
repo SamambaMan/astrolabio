@@ -20,8 +20,6 @@ import {
   formatNumber,
   formatSignedDecimal,
   formatWallClock,
-  formatYear,
-  utcYearOfIso,
 } from '../lib/format';
 import {
   BODY_ALBEDOS,
@@ -67,18 +65,12 @@ const EMPTY_BODIES: readonly BodyPosition[] = [];
 const EMPTY_STARS: readonly StarPosition[] = [];
 
 const BAND_REST_FILL = 'rgba(232,184,75,0.055)';
-const BAND_HOVER_FILL = 'rgba(232,184,75,0.10)';
 const BAND_SELECTED_FILL = 'rgba(232,184,75,0.16)';
 const GOLD = '#e8b84b';
 const AURORA_RING = '#8ee9f2';
 
 /** Inline "how to read this" bullets (SPEC §7.14-14a) — i18n keys sky.info1..5. */
 const INFO_BULLETS = ['info1', 'info2', 'info3', 'info4', 'info5'] as const;
-
-type SkyHoverTarget =
-  | { kind: 'star'; catalogId: number }
-  | { kind: 'body'; name: BodyName }
-  | { kind: 'constellation'; constellation: EclipticConstellation };
 
 interface DragState {
   pointerId: number;
@@ -117,8 +109,11 @@ function isActivationKey(event: KeyboardEvent): boolean {
  * body clicks. Figures carry a wide transparent hit stroke for the same reason.
  *
  * Static snapshot: no animation, no timers, no requestAnimationFrame loops.
- * Manual pointer-drag pan only (touch included). Hover is a local tooltip
- * preview only; click drives the shared 3-way selection store. Missing
+ * Manual pointer-drag pan only (touch included). Click drives the shared
+ * 3-way selection store; the only hover tooltip left is the star one (name +
+ * magnitude, §7.14-15). A selected body shows its name as plain text at the
+ * strip's bottom-left; a selected constellation shows no label (the gold band
+ * is the legend). Missing
  * `chart.sky` (pre-0.6.0 response) is tolerated — the strip renders without
  * stars. Hidden in print (`data-print="hide"`).
  */
@@ -134,7 +129,7 @@ export function SkyStrip({
 
   const [pan, setPan] = useState(0);
   const [dragging, setDragging] = useState(false);
-  const [hovered, setHovered] = useState<SkyHoverTarget | null>(null);
+  const [hoveredStarId, setHoveredStarId] = useState<number | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const dragRef = useRef<DragState | null>(null);
   const suppressClickRef = useRef(false);
@@ -186,21 +181,12 @@ export function SkyStrip({
     t(`constellations.${name}`, { defaultValue: name });
   const labelForBody = (name: BodyName): string => t(`bodies.${name}`);
 
-  // ---- local hover preview (never touches the shared selection) -----------
-  const enterBody = (name: BodyName): void => setHovered({ kind: 'body', name });
-  const leaveBody = (name: BodyName): void =>
-    setHovered((current) => (current?.kind === 'body' && current.name === name ? null : current));
-  const enterConstellation = (constellation: EclipticConstellation): void =>
-    setHovered({ kind: 'constellation', constellation });
-  const leaveConstellation = (constellation: EclipticConstellation): void =>
-    setHovered((current) =>
-      current?.kind === 'constellation' && current.constellation === constellation ? null : current,
-    );
-  const enterStar = (catalogId: number): void => setHovered({ kind: 'star', catalogId });
+  // ---- local star hover preview (never touches the shared selection) ------
+  // Bodies and constellations have no hover state at all (§7.14-15): tap
+  // emulates hover on touch, and any box/state there would cover the strip.
+  const enterStar = (catalogId: number): void => setHoveredStarId(catalogId);
   const leaveStar = (catalogId: number): void =>
-    setHovered((current) =>
-      current?.kind === 'star' && current.catalogId === catalogId ? null : current,
-    );
+    setHoveredStarId((current) => (current === catalogId ? null : current));
 
   // ---- manual horizontal drag-pan (touch + mouse, wraps at 0/360) ---------
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>): void => {
@@ -250,95 +236,27 @@ export function SkyStrip({
     event.stopPropagation();
   };
 
-  // ---- tooltip content ----------------------------------------------------
-  const renderTooltip = () => {
-    if (!hovered) return null;
-    if (hovered.kind === 'star') {
-      const star = stars.find((item) => item.catalog_id === hovered.catalogId);
-      if (!star) return null;
-      const displayName =
-        star.name ??
-        t('sky.tooltip.hr', { id: formatNumber(star.catalog_id, locale, { useGrouping: false }) });
-      return (
-        <div
-          data-testid="sky-tooltip"
-          data-print="hide"
-          className="pointer-events-none absolute left-2 top-2 z-10 w-60 max-w-[85%] rounded-lg border border-night-600 bg-night-950/95 p-3 text-xs shadow-xl"
-        >
-          <div data-testid="sky-tooltip-star">
-            <p className="text-sm font-semibold text-night-100">{displayName}</p>
-            <p className="mt-1 text-night-300">
-              {t('sky.tooltip.magnitude', {
-                magnitude: formatDecimal(star.magnitude, locale, 2),
-              })}
-            </p>
-          </div>
-        </div>
-      );
-    }
-    if (hovered.kind === 'body') {
-      const body = bodies.find((item) => item.name === hovered.name);
-      if (!body) return null;
-      return (
-        <div
-          data-testid="sky-tooltip"
-          data-print="hide"
-          className="pointer-events-none absolute left-2 top-2 z-10 w-64 max-w-[85%] rounded-lg border border-night-600 bg-night-950/95 p-3 text-xs shadow-xl"
-        >
-          <div data-testid="sky-tooltip-body">
-            <p
-              className="mb-1 flex items-center gap-2 text-sm font-semibold"
-              style={{ color: BODY_TINTS[body.name] }}
-            >
-              {labelForBody(body.name)}
-            </p>
-            <dl className="space-y-1">
-              <div className="flex items-baseline justify-between gap-3">
-                <dt className="shrink-0 text-night-400">{t('sky.tooltip.constellation')}</dt>
-                <dd className="text-right text-night-100">
-                  {labelForConstellation(body.constellation)}
-                </dd>
-              </div>
-              <div className="flex items-baseline justify-between gap-3">
-                <dt className="shrink-0 text-night-400">{t('sky.tooltip.degree')}</dt>
-                <dd className="text-right font-mono text-night-100">
-                  {formatDegreeInSector(body.degree_in_constellation, locale)}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-      );
-    }
-    const sector = resolvedSectors.find((item) => item.constellation === hovered.constellation);
-    if (!sector) return null;
-    const year = chart ? (utcYearOfIso(chart.birth.utc_datetime) ?? 0) : 0;
+  // ---- star tooltip (the only tooltip left, §7.14-15) ---------------------
+  const renderStarTooltip = () => {
+    if (hoveredStarId === null) return null;
+    const star = stars.find((item) => item.catalog_id === hoveredStarId);
+    if (!star) return null;
+    const displayName =
+      star.name ??
+      t('sky.tooltip.hr', { id: formatNumber(star.catalog_id, locale, { useGrouping: false }) });
     return (
       <div
         data-testid="sky-tooltip"
         data-print="hide"
-        className="pointer-events-none absolute left-2 top-2 z-10 w-64 max-w-[85%] rounded-lg border border-night-600 bg-night-950/95 p-3 text-xs shadow-xl"
+        className="pointer-events-none absolute left-2 top-2 z-10 w-60 max-w-[85%] rounded-lg border border-night-600 bg-night-950/95 p-3 text-xs shadow-xl"
       >
-        <div data-testid="sky-tooltip-constellation">
-          <p className="mb-1 text-sm font-semibold text-gold-200">
-            {labelForConstellation(sector.constellation)}
+        <div data-testid="sky-tooltip-star">
+          <p className="text-sm font-semibold text-night-100">{displayName}</p>
+          <p className="mt-1 text-night-300">
+            {t('sky.tooltip.magnitude', {
+              magnitude: formatDecimal(star.magnitude, locale, 2),
+            })}
           </p>
-          <dl className="space-y-1">
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="shrink-0 text-night-400">
-                {t('wheel.tooltip.sectorSpan', { year: formatYear(year, locale) })}
-              </dt>
-              <dd className="text-right font-mono text-night-100">
-                {formatDecimal(sector.resolvedSpan, locale, 1)}°
-              </dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-3">
-              <dt className="shrink-0 text-night-400">{t('wheel.tooltip.sectorStart')}</dt>
-              <dd className="text-right font-mono text-night-100">
-                {formatDecimal(sector.startLongitude, locale, 1)}°
-              </dd>
-            </div>
-          </dl>
         </div>
       </div>
     );
@@ -469,8 +387,6 @@ export function SkyStrip({
             <g data-testid="sky-bands">
               {bands.map((band) => {
                 const selected = selectedConstellation === band.constellation;
-                const isHovered =
-                  hovered?.kind === 'constellation' && hovered.constellation === band.constellation;
                 const name = labelForConstellation(band.constellation);
                 const sector = resolvedSectors.find(
                   (item) => item.constellation === band.constellation,
@@ -493,10 +409,6 @@ export function SkyStrip({
                     aria-pressed={selected}
                     aria-label={aria}
                     className="wheel-focusable cursor-pointer"
-                    onMouseEnter={() => enterConstellation(band.constellation)}
-                    onMouseLeave={() => leaveConstellation(band.constellation)}
-                    onFocus={() => enterConstellation(band.constellation)}
-                    onBlur={() => leaveConstellation(band.constellation)}
                     onClick={() => onConstellationSelect(band.constellation)}
                     onKeyDown={(event) => {
                       if (isActivationKey(event)) {
@@ -510,9 +422,7 @@ export function SkyStrip({
                       y={0}
                       width={band.width}
                       height={SKY_HEIGHT}
-                      fill={
-                        selected ? BAND_SELECTED_FILL : isHovered ? BAND_HOVER_FILL : BAND_REST_FILL
-                      }
+                      fill={selected ? BAND_SELECTED_FILL : BAND_REST_FILL}
                       stroke={selected ? 'rgba(232,184,75,0.85)' : 'none'}
                       strokeWidth={selected ? 1.5 : 0}
                     />
@@ -613,10 +523,6 @@ export function SkyStrip({
                       aria-pressed={selected}
                       aria-label={name}
                       className="wheel-focusable cursor-pointer"
-                      onMouseEnter={() => enterConstellation(figure.constellation)}
-                      onMouseLeave={() => leaveConstellation(figure.constellation)}
-                      onFocus={() => enterConstellation(figure.constellation)}
-                      onBlur={() => leaveConstellation(figure.constellation)}
                       onClick={() => onConstellationSelect(figure.constellation)}
                       onKeyDown={(event) => {
                         if (isActivationKey(event)) {
@@ -729,10 +635,6 @@ export function SkyStrip({
                     aria-pressed={selected}
                     aria-label={aria}
                     className="wheel-focusable cursor-pointer"
-                    onMouseEnter={() => enterBody(body.name)}
-                    onMouseLeave={() => leaveBody(body.name)}
-                    onFocus={() => enterBody(body.name)}
-                    onBlur={() => leaveBody(body.name)}
                     onClick={() => onBodySelect(body.name)}
                     onKeyDown={(event) => {
                       if (isActivationKey(event)) {
@@ -846,9 +748,25 @@ export function SkyStrip({
           >
             {t('sky.moonFootnote')}
           </text>
+
+          {/* Selected body name — plain text at the bottom-left, no box
+              (§7.14-15). Sits one clear line above the Moon footnote. */}
+          {selectedBody && (
+            <text
+              data-testid="sky-selected-body-name"
+              data-print="hide"
+              x={12}
+              y={SKY_HEIGHT - 34}
+              fill={BODY_TINTS[selectedBody]}
+              fontSize={13}
+              fontWeight={600}
+            >
+              {labelForBody(selectedBody)}
+            </text>
+          )}
         </svg>
 
-        {renderTooltip()}
+        {renderStarTooltip()}
       </div>
     </section>
   );

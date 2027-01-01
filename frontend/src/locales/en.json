@@ -146,9 +146,7 @@
     "tooltip": {
       "hr": "HR {{id}}",
       "magnitude": "Magnitude {{magnitude}}",
-      "starTitle": "{{name}} · mag {{magnitude}}",
-      "constellation": "Constellation",
-      "degree": "Degree in constellation"
+      "starTitle": "{{name}} · mag {{magnitude}}"
     }
   },
   "tabs": {

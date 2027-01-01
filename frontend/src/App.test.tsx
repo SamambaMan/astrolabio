@@ -146,10 +146,13 @@ describe('App (single screen, SPEC §7, live data path)', () => {
     // GET /api/ingress: year + browser tz so ingress_local is rendered in-zone
     const ingressCalls = api.callsTo('/api/ingress');
     expect(ingressCalls.length).toBeGreaterThanOrEqual(2);
-    expect(ingressCalls.map((call) => call.url.searchParams.get('year')).sort()).toEqual([
-      '2025',
-      '2026',
-    ]);
+    // Chart year pair (2025/2026) plus the current calendar-year pair — computed
+    // from the wall clock so the test does not break at a year rollover.
+    const calendarYear = new Date().getFullYear();
+    const requestedYears = new Set(ingressCalls.map((call) => call.url.searchParams.get('year')));
+    expect(requestedYears).toEqual(
+      new Set(['2025', '2026', String(calendarYear - 1), String(calendarYear)]),
+    );
     for (const call of ingressCalls) {
       expect(call.method).toBe('GET');
       expect(call.headers).toEqual({ accept: 'application/json' });

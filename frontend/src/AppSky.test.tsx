@@ -51,18 +51,21 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     const wheelChiron = screen.getByTestId('wheel-body-chiron');
     const rowChiron = screen.getByTestId('position-row-chiron');
 
-    // Sky click → wheel + table + sky all selected.
+    // Sky click → wheel + table + sky all selected; plain name at bottom-left only.
     fireEvent.click(skyChiron);
     expect(skyChiron).toHaveAttribute('data-selected', 'true');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sky-selected-body-name')).toHaveTextContent('Chiron');
     expect(wheelChiron).toHaveAttribute('data-selected', 'true');
     expect(wheelChiron).toHaveAttribute('data-active', 'true');
     expect(rowChiron).toHaveAttribute('data-selected', 'true');
     expect(rowChiron).toHaveAttribute('data-active', 'true');
     expect(screen.getByTestId('wheel-readout')).toHaveTextContent('Chiron');
 
-    // Same entity again → cleared everywhere.
+    // Same entity again → cleared everywhere (name gone).
     fireEvent.click(skyChiron);
     expect(skyChiron).toHaveAttribute('data-selected', 'false');
+    expect(screen.queryByTestId('sky-selected-body-name')).not.toBeInTheDocument();
     expect(wheelChiron).toHaveAttribute('data-selected', 'false');
     expect(rowChiron).toHaveAttribute('data-selected', 'false');
     expect(screen.getByTestId('wheel-readout').textContent).toBe('');
@@ -74,11 +77,14 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     expect(screen.getByTestId('sky-body-uranus')).toHaveAttribute('data-selected', 'true');
     expect(screen.getByTestId('wheel-body-uranus')).toHaveAttribute('data-selected', 'true');
 
-    // Wheel sector click → sky band + table rows of that TRUE constellation.
+    // Wheel sector click → sky band + table rows of that TRUE constellation;
+    // selected constellation renders NO label (§7.14-15).
     const wheelPisces = screen.getByTestId('wheel-sector-pisces');
     fireEvent.click(wheelPisces);
     expect(wheelPisces).toHaveAttribute('data-selected', 'true');
     expect(screen.getByTestId('sky-band-pisces')).toHaveAttribute('data-selected', 'true');
+    expect(screen.queryByTestId('sky-selected-body-name')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     expect(screen.getByTestId('position-row-neptune')).toHaveAttribute(
       'data-constellation-selected',
       'true',
@@ -109,20 +115,29 @@ describe('App ↔ sky strip integration (SPEC §7.14-5/6, 3-way selection sync)'
     expect(screen.getByTestId('wheel-sector-aries')).toHaveAttribute('data-selected', 'true');
   });
 
-  it('keeps sky hover local (tooltip only, never selection/cross-view) and clears on Esc/outside click', async () => {
+  it('keeps sky hover local (star tooltip only, never selection/cross-view) and clears on Esc/outside click', async () => {
     await renderApp();
     const rowSun = screen.getByTestId('position-row-sun');
     fireEvent.click(rowSun);
     expect(rowSun).toHaveAttribute('data-selected', 'true');
 
+    // Body hover shows no box at all (§7.14-15) and never changes selection.
     const skyChiron = screen.getByTestId('sky-body-chiron');
     fireEvent.mouseEnter(skyChiron);
-    expect(screen.getByTestId('sky-tooltip')).toBeInTheDocument();
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     // Selection stays Sun; wheel hover/active state is untouched.
     expect(rowSun).toHaveAttribute('data-selected', 'true');
     expect(screen.getByTestId('wheel-body-sun')).toHaveAttribute('data-selected', 'true');
     expect(screen.getByTestId('wheel-body-chiron')).toHaveAttribute('data-active', 'false');
     fireEvent.mouseLeave(skyChiron);
+
+    // Star hover still gives the local tooltip (name + magnitude), selection untouched.
+    const hamal = screen.getByTestId('sky-star-617');
+    fireEvent.mouseEnter(hamal);
+    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('Hamal');
+    expect(rowSun).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('wheel-body-chiron')).toHaveAttribute('data-active', 'false');
+    fireEvent.mouseLeave(hamal);
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
 
     // Hovering a wheel body does not leak into the sky strip.

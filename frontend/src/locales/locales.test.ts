@@ -189,7 +189,7 @@ describe('locale files (en source, pt-BR parity)', () => {
     expect(ptFlat['app.footerIssuesLink']).not.toBe(enFlat['app.footerIssuesLink']);
   });
 
-  it('provide the sky strip keys, exact approved Moon footnote and tooltips in both languages (SPEC §7.14)', () => {
+  it('provide the sky strip keys, exact approved Moon footnote and star tooltip in both languages (SPEC §7.14)', () => {
     const skyKeys = [
       'sky.heading',
       'sky.hint',
@@ -209,8 +209,6 @@ describe('locale files (en source, pt-BR parity)', () => {
       'sky.tooltip.hr',
       'sky.tooltip.magnitude',
       'sky.tooltip.starTitle',
-      'sky.tooltip.constellation',
-      'sky.tooltip.degree',
       'provenance.skyHeading',
       'provenance.skyStars',
       'provenance.skyStarsUnavailable',

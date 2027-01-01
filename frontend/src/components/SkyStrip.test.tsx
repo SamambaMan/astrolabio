@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChartResponse } from '../api/types';
@@ -10,7 +11,9 @@ import {
   DRAG_SUPPRESS_THRESHOLD_PX,
   SKY_PIXELS_PER_DEGREE,
 } from '../sky/geometry';
+import { BODY_TINTS } from '../sky/bodyStyle';
 import { FIGURE_HIT_STROKE_WIDTH, FIGURE_LINE_COLOR, FIGURE_LINE_WIDTH } from '../sky/zodiacLines';
+import type { BodyName, EclipticConstellation } from '../api/types';
 import { SkyStrip } from './SkyStrip';
 
 const chart = mockChart({ birth: MOCK_DEFAULT_BIRTH });
@@ -165,7 +168,7 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     }
   });
 
-  it('draws bodies with curated tints, albedo glow, Moon fixed glow and hover tooltips', () => {
+  it('draws bodies with curated tints and albedo glow, with no hover tooltip box (SPEC §7.14-15)', () => {
     renderStrip();
 
     // In the 0–140° window: Neptune (0.9°), Chiron (22.4°), Uranus (54°).
@@ -178,12 +181,9 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(within(neptune).getByText('Neptune')).toHaveAttribute('fill', '#7aa8ff');
     expect(screen.queryByTestId('sky-body-sun')).not.toBeInTheDocument();
 
-    // Tooltip: name + true constellation + degree in constellation.
+    // Hover on a body shows no tooltip box at all (tap = hover on touch, §7.14-15).
     fireEvent.mouseEnter(chiron);
-    const tooltip = screen.getByTestId('sky-tooltip-body');
-    expect(tooltip).toHaveTextContent('Chiron');
-    expect(tooltip).toHaveTextContent('Pisces');
-    expect(tooltip).toHaveTextContent('30°18′');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     fireEvent.mouseLeave(chiron);
     expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
   });
@@ -291,11 +291,89 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     fireEvent.keyDown(screen.getByTestId('sky-band-gemini'), { key: ' ' });
     expect(onConstellationSelect).toHaveBeenCalledWith('gemini');
 
-    // Tooltip on band hover shows territory name + span/start.
+    // Band hover shows nothing — selection highlight is the feedback (§7.14-15).
     fireEvent.mouseEnter(screen.getByTestId('sky-band-aries'));
-    expect(screen.getByTestId('sky-tooltip-constellation')).toHaveTextContent('Aries');
-    expect(screen.getByTestId('sky-tooltip-constellation')).toHaveTextContent('24.6°');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     fireEvent.mouseLeave(screen.getByTestId('sky-band-aries'));
+  });
+
+  it('shows a selected body as plain text at the bottom-left, above the footnote, with no box (SPEC §7.14-15)', () => {
+    renderStrip({ selectedBody: 'chiron' });
+
+    const name = screen.getByTestId('sky-selected-body-name');
+    // Plain SVG text, not a boxed HTML overlay.
+    expect(name.tagName.toLowerCase()).toBe('text');
+    expect(name).toHaveTextContent('Chiron');
+    expect(name).toHaveAttribute('fill', BODY_TINTS.chiron);
+    expect(name).toHaveAttribute('data-print', 'hide');
+    expect(name).toHaveAttribute('x', '12');
+    expect(name.getAttribute('text-anchor')).toBeNull(); // left-anchored (SVG default start)
+
+    // Sits one clear line ABOVE the Moon footnote, no overlap.
+    const footnote = screen.getByTestId('sky-moon-footnote');
+    const nameY = Number(name.getAttribute('y'));
+    const footnoteY = Number(footnote.getAttribute('y'));
+    expect(nameY).toBeLessThan(footnoteY);
+    expect(footnoteY - nameY).toBeGreaterThanOrEqual(20);
+
+    // No tooltip box of any kind, and exactly one name element.
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^sky-selected-body-name$/)).toHaveLength(1);
+  });
+
+  it('shows no selection label for a selected constellation (SPEC §7.14-15)', () => {
+    renderStrip({ selectedConstellation: 'aries' });
+
+    expect(screen.getByTestId('sky-band-aries')).toHaveAttribute('data-selected', 'true');
+    expect(screen.queryByTestId('sky-selected-body-name')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+  });
+
+  it('on tap/click, a body shows only its plain name and a constellation shows nothing (SPEC §7.14-15)', () => {
+    function Harness() {
+      const [body, setBody] = useState<BodyName | null>(null);
+      const [constellation, setConstellation] = useState<EclipticConstellation | null>(null);
+      return (
+        <SkyStrip
+          chart={chart}
+          selectedBody={body}
+          selectedConstellation={constellation}
+          onBodySelect={(name) => {
+            setConstellation(null);
+            setBody(name);
+          }}
+          onConstellationSelect={(name) => {
+            setBody(null);
+            setConstellation(name);
+          }}
+        />
+      );
+    }
+    render(<Harness />);
+
+    // Touch tap fires mouseenter then click — no tooltip box may appear.
+    const chiron = screen.getByTestId('sky-body-chiron');
+    fireEvent.mouseEnter(chiron);
+    fireEvent.click(chiron);
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sky-body-chiron')).toHaveAttribute('data-selected', 'true');
+    expect(screen.getByTestId('sky-selected-body-name')).toHaveTextContent('Chiron');
+    expect(screen.getByTestId('sky-selected-body-name')).toHaveAttribute('fill', BODY_TINTS.chiron);
+
+    // Selecting a constellation drops the body name and adds no label of its own.
+    const aries = screen.getByTestId('sky-band-aries');
+    fireEvent.mouseEnter(aries);
+    fireEvent.click(aries);
+    expect(screen.getByTestId('sky-band-aries')).toHaveAttribute('data-selected', 'true');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('sky-selected-body-name')).not.toBeInTheDocument();
+
+    // Star hover tooltip still works alongside selection.
+    const hamal = screen.getByTestId('sky-star-617');
+    fireEvent.mouseEnter(hamal);
+    expect(screen.getByTestId('sky-tooltip-star')).toHaveTextContent('Hamal');
+    fireEvent.mouseLeave(hamal);
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
   });
 
   it('reflects selected body/constellation props as highlighted DOM state', () => {
@@ -386,9 +464,9 @@ describe('SkyStrip (SPEC §7.14, Q13)', () => {
     expect(onConstellationSelect).toHaveBeenCalledTimes(2);
     expect(onConstellationSelect).toHaveBeenLastCalledWith('aries');
 
-    // Hover gives the local constellation tooltip preview.
+    // Figure hover gives no tooltip box (§7.14-15) — selection is the feedback.
     fireEvent.mouseEnter(aries);
-    expect(screen.getByTestId('sky-tooltip-constellation')).toHaveTextContent('Aries');
+    expect(screen.queryByTestId('sky-tooltip')).not.toBeInTheDocument();
     fireEvent.mouseLeave(aries);
   });
 
