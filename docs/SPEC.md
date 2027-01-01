@@ -1103,8 +1103,8 @@ comments are the record).
   every PR head auto-deploys to the dev slot in parallel (§10.10 — deploy gates visibility, ACCEPT gates quality) → owner comments from the GitHub
   app → coordinator spawns `pr-responder` → it classifies and dispatches the
   crew → fixes land on the branch → push → evaluator re-reviews → repeat
-  until `ACCEPT` + owner satisfied → owner approves/merges → dev mirror
-  follows `main`.
+  until `ACCEPT` + owner satisfied → owner approves/merges → the push to
+  `main` redeploys the dev slot (§10.10).
 - **Evaluator:** read-only judge (own model tier), fixes nothing, merges
   nothing, judges no UX taste (owner's domain); may spawn verification
   helpers only, never fixers; re-evaluates every head and verifies previous
