@@ -74,7 +74,7 @@ curl -s "https://maps.googleapis.com/maps/api/geocode/json?address=Sao+Paulo&key
 # expect "status": "OK" and results[0].formatted_address
 ```
 
-Through the app (once the backend adapter is up, milestone 2):
+Through the app (local backend on `:8000`):
 
 ```sh
 curl -s "http://localhost:8000/api/geocode?address=Sao+Paulo"
@@ -95,4 +95,4 @@ The key is injected at runtime — never baked into the image (§10.1/§10.6).
       stored in local `.env` as `GOOGLE_GEOCODER_API_KEY` (git-ignored; **never** record the key value in docs)
 - [x] **billing enabled** — attached 2026-12-29: account `<billing-account-id redacted>` (`gcloud billing accounts list`), `billingEnabled: true` (the two older accounts remain closed; owner decision whether to close/delete them)
 - [x] verified: direct Google curl `status: OK` **and** through the app proxy `GET /api/geocode` → HTTP 200 with contract-shaped results (2026-12-29)
-- [ ] Coolify env var set (at deploy time)
+- [x] Coolify env var set (2026-12-29, first production deploy — runtime-only, never build-time; live-verified through the edge, `docs/DEPLOY.md` §7)

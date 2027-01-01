@@ -141,12 +141,15 @@ one subdomain, zero new gates, zero changes to the prod pipeline.
 
 Full evidence report (v4.7.13 source + docs + issues) → adopted as **SPEC
 §10.10 v2**. Summary: repository webhook (no GitHub App) triggers per-PR
-preview deployments on the **same prod app**; URL `{{pr_id}}.dev-astrolabio.samamba.dev`
-via the owner-created **wildcard** tunnel route (exact dev route removed);
+preview deployments on the **same prod app**; URL first shaped `{{pr_id}}.dev-astrolabio.samamba.dev`,
+corrected the same day after the TLS lesson to the final
+**`dev-{{pr_id}}.samamba.dev`** (one label under the apex — Universal SSL
+covers `*.samamba.dev` only; exact per-PR DNS via `preview-dns.yml`,
+changelog 1.40) via the owner-created **wildcard** tunnel route (exact dev route removed);
 auto-cleanup on merge/close; **native preview noindex** (Coolify sends the
 header); prod untouched (separate container/network/env).
 
-- **D1 resolved implicitly:** subdomain = `{{pr_id}}.dev-astrolabio.samamba.dev`.
+- **D1 resolved implicitly:** subdomain = `dev-{{pr_id}}.samamba.dev` (final shape after the same-day TLS lesson — one label under the apex).
 - **D2 resolved:** GitHub repository webhook (Pull requests, HMAC secret).
 - **D3 resolved:** noindex is Coolify-native (edge transform rule never needed).
 - **Fixed-slot model (this plan's original tier-2) retired same day** — see
@@ -162,7 +165,8 @@ header); prod untouched (separate container/network/env).
 
 All setup done via API by the coordinator (owner delegated the clicks):
 Coolify app PATCH (webhook secret + `is_preview_deployments_enabled` +
-`{{pr_id}}.dev-astrolabio.samamba.dev` template) · GitHub repository
+`{{pr_id}}.dev-astrolabio.samamba.dev` template — later amended to the final
+`dev-{{pr_id}}.samamba.dev` after the TLS lesson, changelog 1.40) · GitHub repository
 webhook (`pull_request`, HMAC secret in LOCAL-REFS — note: GitHub's API
 now rejects `name: "webhook"`, omit the field) · preview env group seeded
 (geocoder key) · PR #3 merged (squash) · dev app deletion pending first

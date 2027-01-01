@@ -111,16 +111,18 @@ Create one application in Coolify pointing at the git repository and use:
   `8001`), `DEV_FRONTEND_PORT` (default `5174`), `IMAGE_TAG` (default
   `latest`).
 
-`.env.example` documents every variable. Never commit a real `.env`.
+`.env.example` documents the app's runtime variables (compose-only vars like
+`IMAGE_TAG` keep their defaults). Never commit a real `.env`.
 
 ### Build and release
 
 1. Coolify builds from git using `backend/Dockerfile`, target `prod`,
    context `/`. The `data` stage downloads `de440.bsp` (~120 MB) from NAIF
    and verifies all datasets against `SHA256SUMS`; the final `prod` stage
-   re-runs `scripts/fetch_data.py --verify` **offline** after copying
-   everything into place. The frontend is built inside the same Dockerfile
-   (Node stage) — one service, no separate frontend image.
+   re-runs `scripts/fetch_data.py --verify` and `scripts/fetch_stars.py --verify`
+   **offline** after copying everything into place. The frontend is built
+   inside the same Dockerfile (Node stage) — one service, no separate
+   frontend image.
 2. Start the service; point the health check at `/healthz`.
 3. That's it — no volumes, no migrations, no runtime downloads.
 
@@ -189,8 +191,9 @@ The image preserves the repository shape under `/app`:
 /app/backend/
   .venv/                  # uv venv; project installed editable -> /app/backend/src
   src/astrolabio/         # pure core + thin FastAPI adapter
-  data/                   # constbnd.dat, chiron.csv, de440.bsp, SHA256SUMS, LICENSE
+  data/                   # constbnd.dat, chiron.csv, stars_bsc5.csv, de440.bsp, SHA256SUMS, LICENSE
   scripts/fetch_data.py   # build-time/CI only (never run at app runtime)
+  scripts/fetch_stars.py  # build-time only (verify; never run at app runtime)
   pyproject.toml, uv.lock, .python-version
 /app/frontend/dist/       # SPA built in the Node stage; served by FastAPI same-origin
 ```
@@ -209,9 +212,9 @@ uv installs the project editable by default, so the venv points at
 Result: **no `DATA_DIR` env var is needed**, zero code changes, and the same
 layout works in prod, dev, and test.
 
-The `data` stage depends only on `scripts/fetch_data.py`, `data/SHA256SUMS`,
-and the two committed data files (`constbnd.dat`, `chiron.csv`), so the
-~120 MB `de440.bsp` layer is cached across all code changes. `.dockerignore`
+The `data` stage depends only on `scripts/fetch_data.py`, `scripts/fetch_stars.py`,
+`data/SHA256SUMS`, and the three committed data files (`constbnd.dat`, `chiron.csv`,
+`stars_bsc5.csv`), so the ~120 MB `de440.bsp` layer is cached across all code changes. `.dockerignore`
 excludes `.git`, `node_modules`, `frontend/dist`, `backend/data/*.bsp`,
 caches/venvs, `.env` and `LOCAL-REFS.md` (identifier hygiene, SPEC §10.7) —
 so `de440.bsp` is always fetched at build time (Coolify builds from git,
@@ -387,7 +390,9 @@ git tag v1.2 && git push origin v1.2
   the app's Branch field, checked out via `git clone -b`, which accepts
   tags.)
   → Gate 1: Cloudflare Access — service-token policy ONLY (no human login)
-  → Gate 2: WAF custom rule — only the deploy POST and the app-branch PATCH pass, all else blocked at edge
+  → Gate 2: WAF custom rule — the deploy POST and the app-branch PATCH pass
+            (release patterns; plus GitHub's PR-webhook POST for previews, §10.10),
+            all else blocked at edge
   → Gate 3: Coolify API token (Bearer, Deploy + Write abilities)
   → Tunnel (host loopback) → Coolify builds the tagged ref → prod
 ```
@@ -481,7 +486,7 @@ git tag v1.0 && git push origin v1.0      # release
 
 Rollback = redeploy any older tag: re-run the workflow for that tag
 (the pipeline PATCHes `git_branch` then POSTs uuid-only), or pick a
-previous deployment in the Coolify UI's history and redeploy it..
+previous deployment in the Coolify UI's history and redeploy it.
 
 ### Troubleshooting
 

@@ -71,7 +71,7 @@ geocoded address search, see `docs/GCP.md` (one API key, server-side only).
 # Backend — default suite never touches the AGPL oracle
 cd backend
 uv run ruff check . && uv run ruff format --check . && uv run mypy src
-uv run pytest                       # 233 tests
+uv run pytest                       # 245 tests
 
 # Oracle accuracy suite (Swiss Ephemeris as independent judge; dev-only)
 uv sync --group dev --group oracle
@@ -98,8 +98,8 @@ backend/src/        ← pure calculation core (web-free) + thin FastAPI adapter
 backend/data/       ← vendored sky data (small files committed; DE440 fetched + SHA256-pinned)
 frontend/src/       ← Vite + React + TS + Tailwind; generated API types; i18n en/pt-BR
 compose.yaml + backend/Dockerfile ← multi-stage containers (prod/dev/test; AGPL containment enforced)
-.github/workflows/  ← ci.yml (quality gates, every main push) + deploy.yml (tag → production)
-.opencode/agents/   ← the crew: architect, devs, testers, engineer, guard
+.github/workflows/  ← ci.yml (quality gates, main pushes + PRs) + deploy.yml (tag → production) + preview-dns.yml (per-PR preview DNS)
+.opencode/agents/   ← the crew: architect, devs, testers, engineer, guard, PR evaluator + responder
 ```
 
 ## How this thing gets built (yes, with AI agents)
@@ -131,6 +131,8 @@ assertions.
 | [`docs/DEPLOY.md`](docs/DEPLOY.md) | Production runbook: infrastructure, gates, release process, live-deploy record |
 | [`docs/BUGS.md`](docs/BUGS.md) | Bug register (human-found, append-only) |
 | [`docs/GCP.md`](docs/GCP.md) | Google Cloud geocoder setup, step by step |
+| [`docs/INFRA.md`](docs/INFRA.md) | Infrastructure rebuild contract (DRAFT — OpenTofu/Cloudflare as code) |
+| [`docs/DEV-ENV-PLAN.md`](docs/DEV-ENV-PLAN.md) | Development-environment plan (DRAFT, owner review) |
 | [`backend/openapi.yaml`](backend/openapi.yaml) | The API contract |
 
 *License: to be chosen at first release — until then, all rights reserved
