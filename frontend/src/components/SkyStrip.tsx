@@ -110,10 +110,10 @@ function isActivationKey(event: KeyboardEvent): boolean {
  *
  * Static snapshot: no animation, no timers, no requestAnimationFrame loops.
  * Manual pointer-drag pan only (touch included). Click drives the shared
- * 3-way selection store; the only hover tooltip left is the star one (name +
- * magnitude, §7.14-15). A selected body shows its name as plain text at the
- * strip's bottom-left; a selected constellation shows no label (the gold band
- * is the legend). Missing
+ * 3-way selection store. No tooltip boxes at all (§7.14-15): a hovered/tapped
+ * star shows `name · magnitude` as plain text at the strip's bottom-left,
+ * stacking above the selected body name when both are shown. A selected
+ * constellation shows no label (the gold band is the legend). Missing
  * `chart.sky` (pre-0.6.0 response) is tolerated — the strip renders without
  * stars. Hidden in print (`data-print="hide"`).
  */
@@ -184,6 +184,7 @@ export function SkyStrip({
   // ---- local star hover preview (never touches the shared selection) ------
   // Bodies and constellations have no hover state at all (§7.14-15): tap
   // emulates hover on touch, and any box/state there would cover the strip.
+  // A hovered/tapped star shows plain text at the bottom-left (no box).
   const enterStar = (catalogId: number): void => setHoveredStarId(catalogId);
   const leaveStar = (catalogId: number): void =>
     setHoveredStarId((current) => (current === catalogId ? null : current));
@@ -234,32 +235,6 @@ export function SkyStrip({
     suppressClickRef.current = false;
     event.preventDefault();
     event.stopPropagation();
-  };
-
-  // ---- star tooltip (the only tooltip left, §7.14-15) ---------------------
-  const renderStarTooltip = () => {
-    if (hoveredStarId === null) return null;
-    const star = stars.find((item) => item.catalog_id === hoveredStarId);
-    if (!star) return null;
-    const displayName =
-      star.name ??
-      t('sky.tooltip.hr', { id: formatNumber(star.catalog_id, locale, { useGrouping: false }) });
-    return (
-      <div
-        data-testid="sky-tooltip"
-        data-print="hide"
-        className="pointer-events-none absolute left-2 top-2 z-10 w-60 max-w-[85%] rounded-lg border border-night-600 bg-night-950/95 p-3 text-xs shadow-xl"
-      >
-        <div data-testid="sky-tooltip-star">
-          <p className="text-sm font-semibold text-night-100">{displayName}</p>
-          <p className="mt-1 text-night-300">
-            {t('sky.tooltip.magnitude', {
-              magnitude: formatDecimal(star.magnitude, locale, 2),
-            })}
-          </p>
-        </div>
-      </div>
-    );
   };
 
   const heading = (
@@ -324,6 +299,16 @@ export function SkyStrip({
     date: formatWallClock(chart.birth.datetime_local, locale),
     bodies: formatNumber(chart.bodies.length, locale, { useGrouping: false }),
   });
+
+  const hoveredStar =
+    hoveredStarId === null
+      ? null
+      : (stars.find((item) => item.catalog_id === hoveredStarId) ?? null);
+  const starInfoText =
+    hoveredStar === null
+      ? null
+      : `${hoveredStar.name ?? t('sky.tooltip.hr', { id: formatNumber(hoveredStar.catalog_id, locale, { useGrouping: false }) })} · ${formatDecimal(hoveredStar.magnitude, locale, 2)}`;
+  const starInfoY = selectedBody ? SKY_HEIGHT - 52 : SKY_HEIGHT - 34;
 
   return (
     <section
@@ -749,6 +734,23 @@ export function SkyStrip({
             {t('sky.moonFootnote')}
           </text>
 
+          {/* Hovered/tapped star info — plain text at the bottom-left, no box
+              (§7.14-15): `name · magnitude`. Stacks above the selected body
+              name when both are shown. */}
+          {starInfoText !== null && (
+            <text
+              data-testid="sky-star-info"
+              data-print="hide"
+              x={12}
+              y={starInfoY}
+              fill="#f8fafc"
+              fontSize={13}
+              fontWeight={600}
+            >
+              {starInfoText}
+            </text>
+          )}
+
           {/* Selected body name — plain text at the bottom-left, no box
               (§7.14-15). Sits one clear line above the Moon footnote. */}
           {selectedBody && (
@@ -765,8 +767,6 @@ export function SkyStrip({
             </text>
           )}
         </svg>
-
-        {renderStarTooltip()}
       </div>
     </section>
   );
