@@ -1117,6 +1117,12 @@ comments are the record).
   to `main` end with this protocol). Tags stay direct (releases remain the
   owner's alone). Preview deploys ride the dev slot (§10.10).
 
+
+- **Deadlock rule (owner, 2027-01-01):** evaluator and responder must
+  never force convergence — if the same finding survives two rounds, the
+  readings contradict, or intent is ambiguous, **both post their
+  positions as PR comments (`VERDICT: ESCALATE` / `ESCALATE`) and wait.**
+  No blind paths: the owner decides.
 ---
 
 ## 12. Change Log
@@ -1168,3 +1174,4 @@ comments are the record).
 | **1.33** | 2027-01-01 | **Sky strip v2.4 (§7.14-15, owner):** selection display decluttered — tooltip boxes removed for bodies and constellations (tap-emulated hover was covering the map); selected constellation renders NO label (gold band = legend); selected body renders only its name as plain text at the strip's bottom-left; star hover tooltip (name + mag) kept. Frontend-only, contract unchanged. |
 | **1.34** | 2027-01-01 | **§11.6 PR evaluation protocol (owner):** two new crew roles — `pr-evaluator` (read-only judge, `muse-ember-1.1#max`, posts ACCEPT/REQUEST-CHANGES as gh PR reviews, may spawn verification helpers only) and `pr-responder` (dispatch-only orchestrator, `deepseek-v4.1-flash#high`, classifies owner comments [FIX/QUESTION/DESIGN/REJECT] and spawns the crew, DESIGN escalates). **All PR-stage communication = PR comments** (traceability). Roster 6→8. Pairs with protected `main` (PR + CI required, owner included) and the dev preview domain `dev-astrolabio.samamba.dev` (deploy machinery = next). |
 | **1.35** | 2027-01-01 | **§10.10 dev preview domain (owner):** fixed single dev slot `dev-astrolabio.samamba.dev`, latest-PR-wins — new `.github/workflows/deploy-dev.yml` (PR events + main pushes → PATCH dev app branch → deploy; same 2-call pattern + `AstrolabioSecrets` + new `COOLIFY_DEV_APP_UUID` var; global concurrency cancel-in-progress; fork PRs rejected). **`main` protected:** PR + 4 CI checks required, enforce_admins, no force-push (owner included; tags stay direct). Owner dashboard steps: create dev Coolify app + uuid var, WAF PATCH-path += dev uuid, dev-host noindex transform rule, tunnel route. Preview-before-merge pairs with §11.6 evaluator/responder loop. |
+| **1.36** | 2027-01-01 | **§11.6 deadlock rule (owner):** evaluator + responder must not take blind paths — unresolved disagreement (same finding twice, contradictory readings, ambiguous intent) → both post `ESCALATE` comments with positions + SPEC evidence and await the owner decision. Agent files updated accordingly. |

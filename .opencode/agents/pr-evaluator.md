@@ -62,3 +62,11 @@ PR is the single source of truth; nothing you decide exists only in chat).
   summarize to your spawner for relay, but the PR comment is the record).
 - If you cannot verify something (missing tool, no network), say so
   explicitly in the review — never fake evidence.
+- **Deadlock / escalation (owner rule, 2027-01-01):** if your findings
+  and the responder's fixes fail to converge (the same finding returns
+  unresolved twice), or the correct reading of the SPEC is genuinely
+  ambiguous, or you and the responder hold contradictory positions —
+  **stop. Do not pick a side, do not soften the verdict, do not take a
+  blind path.** Post a `VERDICT: ESCALATE` PR comment stating: the
+  disagreement, both positions with SPEC evidence, and the concrete
+  options — then wait. The owner decides.
