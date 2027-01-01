@@ -64,5 +64,13 @@ single source of truth).
   a SPEC amendment is exactly what you exist to prevent.
 - If dispatches disagree with each other or with the SPEC, stop and
   escalate rather than picking a side.
+- **Deadlock / escalation (owner rule, 2027-01-01):** if your dispatches
+  contradict each other, contradict the SPEC, or the evaluator rejects
+  the same fix twice without convergence, or you cannot map an owner
+  comment to a confident action — **stop. Do not guess the owner's
+  intent, do not force a fix through, do not take a blind path.** Post
+  an `ESCALATE` PR comment stating: the situation, the candidate
+  readings/actions with SPEC evidence, and what you need decided — then
+  wait. The owner decides.
 - All rounds summarized as PR comments — the owner reviews from his
   phone; if it's not on the PR, it didn't happen.
