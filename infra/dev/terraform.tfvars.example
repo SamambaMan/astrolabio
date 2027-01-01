@@ -1,0 +1,22 @@
+# Example variables — PLACEHOLDERS ONLY. Never put real values in this file.
+#
+# Copy to terraform.tfvars (gitignored) and fill in locally:
+#   cp terraform.tfvars.example terraform.tfvars
+# Real values come from gitignored LOCAL-REFS.md (repo root). The CF API
+# token is NOT a tfvar — export CLOUDFLARE_API_TOKEN in the environment.
+
+zone_name = "samamba.dev"
+
+# Secret-by-policy (SPEC §10.7): the real hook hostname must never be
+# committed. Value lives only in LOCAL-REFS.md as HOOK_HOST.
+hook_host = "<HOOK_HOST>"
+
+dev_host = "dev-astrolabio.samamba.dev"
+
+# Not secret-classified, kept in the same placeholder style for consistency.
+# Real value: COOLIFY_APP_UUID GitHub variable on the AstrolabioSecrets env.
+prod_app_uuid = "<PROD_APP_UUID>"
+
+# UUID of the dev Coolify app AFTER provision-coolify-dev.sh creates it.
+# Also set as the COOLIFY_DEV_APP_UUID GitHub variable (AstrolabioSecrets).
+dev_app_uuid = "<DEV_APP_UUID>"
