@@ -157,3 +157,15 @@ header); prod untouched (separate container/network/env).
 - Effort: owner ~1h clicks · coordinator ~2–3h · one working day total.
 - D4 (next tag) answered: **v3.0** shipped 2027-01-01. D5/D6 (LAN preview,
   cadence) still open for owner.
+
+## Cutover executed (2027-01-01)
+
+All setup done via API by the coordinator (owner delegated the clicks):
+Coolify app PATCH (webhook secret + `is_preview_deployments_enabled` +
+`{{pr_id}}.dev-astrolabio.samamba.dev` template) · GitHub repository
+webhook (`pull_request`, HMAC secret in LOCAL-REFS — note: GitHub's API
+now rejects `name: "webhook"`, omit the field) · preview env group seeded
+(geocoder key) · PR #3 merged (squash) · dev app deletion pending first
+green preview. This PR is the end-to-end test of the webhook → preview
+cycle.
+

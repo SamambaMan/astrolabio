@@ -1,0 +1,77 @@
+# Preview DNS lifecycle (SPEC §10.10 v2): Coolify does NOT create DNS for
+# preview deployments (upstream issue coollabsio/coolify#13103), and a
+# wildcard `*.samamba.dev` record was explicitly REJECTED by the owner
+# (exposure: every unknown subdomain would resolve to the tunnel).
+#
+# Instead this workflow manages ONE exact record per PR:
+#   opened/synchronize/reopened -> ensure `dev-<pr>.samamba.dev` CNAME
+#                                  -> the tunnel target (proxied)
+#   closed                      -> delete it
+#
+# The record is single-label under the apex, so Cloudflare Universal SSL
+# covers it (`*.samamba.dev`) — two-level preview hosts were rejected by
+# TLS handshake (no cert below the one wildcard level, 2027-01-01 lesson).
+# The tunnel side keeps a wildcard route `*.samamba.dev` (owner-created);
+# it stays inert unless DNS points at it — only records created here do.
+#
+# Secrets: CF_API_TOKEN (repo secret; zone DNS:Edit scope is sufficient —
+# the broader token from LOCAL-REFS works too). The tunnel target below is
+# NOT a secret: it is published in every CNAME on this zone.
+name: preview-dns
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+jobs:
+  dns:
+    name: Ensure preview DNS record
+    runs-on: ubuntu-latest
+    # Serialize create/delete per PR so a close can't race its own upsert.
+    concurrency:
+      group: preview-dns-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Upsert or delete dev-<pr>.samamba.dev
+        env:
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+          # Public: published in this zone's CNAMEs already.
+          TUNNEL_TARGET: 17649b48-72d9-4264-bcb4-13a03c75b423.cfargotunnel.com
+        run: |
+          set -euo pipefail
+          if [ -z "${CF_API_TOKEN}" ]; then
+            echo "::error::CF_API_TOKEN secret is not configured"
+            exit 1
+          fi
+          NAME="dev-${PR}.samamba.dev"
+          api() {
+            curl -sS --fail-with-body --max-time 30 --retry 2 \
+              -H "Authorization: Bearer ${CF_API_TOKEN}" \
+              -H "Content-Type: application/json" "$@"
+          }
+          ZONE="$(api "https://api.cloudflare.com/client/v4/zones?name=samamba.dev" \
+            | python3 -c 'import json,sys; r=json.load(sys.stdin).get("result") or []; print(r[0]["id"] if r else "")')"
+          if [ -z "$ZONE" ]; then echo "::error::zone samamba.dev not found"; exit 1; fi
+          REC="$(api "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records?name=${NAME}" \
+            | python3 -c 'import json,sys; r=json.load(sys.stdin).get("result") or []; print(r[0]["id"] if r else "")')"
+          if [ "$ACTION" = "closed" ]; then
+            if [ -n "$REC" ]; then
+              api -X DELETE "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records/${REC}" >/dev/null
+              echo "Deleted ${NAME}"
+            else
+              echo "Nothing to delete (${NAME} absent)"
+            fi
+          else
+            if [ -n "$REC" ]; then
+              echo "${NAME} already exists — nothing to do"
+            else
+              api -X POST "https://api.cloudflare.com/client/v4/zones/${ZONE}/dns_records" \
+                -d "{\"type\":\"CNAME\",\"name\":\"${NAME}\",\"content\":\"${TUNNEL_TARGET}\",\"proxied\":true,\"comment\":\"preview for PR #${PR} (SPEC 10.10 v2)\"}" >/dev/null
+              echo "Created ${NAME}"
+            fi
+          fi
