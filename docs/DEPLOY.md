@@ -38,7 +38,7 @@ flowchart TB
 
     subgraph COOLIFY["Coolify"]
         PREV["preview deployment<br/>per PR branch · auto-cleanup on close<br/>X-Robots-Tag: noindex (native)"]
-        PROD["production app<br/>builds tags only"]
+        PROD["production app<br/>builds the tag's pinned commit<br/>(git_branch stays main)"]
     end
 
     SITE["https://astrolabio.samamba.dev"]
@@ -378,23 +378,30 @@ The trigger chain:
 ```
 git tag v1.2 && git push origin v1.2
   → GitHub Actions (.github/workflows/deploy.yml, on: push tags v*)
+  → step 0: git ls-remote (peel ^{}) → tag resolves to its commit sha
+            (no checkout; annotated + lightweight tags both handled)
   → call 1: PATCH https://<HOOK_HOST>/api/v1/applications/<uuid>
-            body {"git_branch":"v1.2"}   (Write ability)
+            body {"git_commit_sha":"<sha>"}   (Write ability)
   → call 2: POST  https://<HOOK_HOST>/api/v1/deploy?uuid=<uuid>
                                     (Deploy ability)
       both with headers: Authorization: Bearer <Coolify token>
                          CF-Access-Client-Id/Secret  <Access service token>
-  (Why two calls: Coolify's deploy API has NO git-ref parameter — uuid
+  (Why this shape: Coolify's deploy API has NO git-ref parameter — uuid
   and `tag` are mutually exclusive, and `tag` means a Coolify resource
-  LABEL, not a git ref (verified in v4.7.13 source). The ref comes from
-  the app's Branch field, checked out via `git clone -b`, which accepts
-  tags.)
+  LABEL, not a git ref (verified in v4.7.13 source). So the release pins
+  the COMMIT, never the branch: `git_branch` stays `main` forever —
+  Coolify matches PR-webhook previews on `where('git_branch',
+  base_branch)`, so moving it to the tag (the pre-1.43 flow) silently
+  dropped the next PR's preview webhook. The commit is snapshotted into
+  the deployment queue during call 1→2 (no race, no restore step), and
+  the build runs `git clone -b main` + checkout of the pinned sha —
+  verified in a live deployment log.)
   → Gate 1: Cloudflare Access — service-token policy ONLY (no human login)
-  → Gate 2: WAF custom rule — the deploy POST and the app-branch PATCH pass
+  → Gate 2: WAF custom rule — the deploy POST and the commit PATCH pass
             (release patterns; plus GitHub's PR-webhook POST for previews, §10.10),
             all else blocked at edge
   → Gate 3: Coolify API token (Bearer, Deploy + Write abilities)
-  → Tunnel (host loopback) → Coolify builds the tagged ref → prod
+  → Tunnel (host loopback) → Coolify builds the pinned commit → prod
 ```
 
 ### One-time setup (owner, ~15 min)
@@ -437,7 +444,7 @@ git tag v1.2 && git push origin v1.2
      zone-wide, and without it this rule would block
      `astrolabio.samamba.dev` (your whole site) too.
    - Exactly **three** requests survive on this host: the deploy POST, the
-     app-branch PATCH (release calls), and **GitHub's PR webhook POST**
+     app commit-PATCH (release calls), and **GitHub's PR webhook POST**
      (preview deployments, SPEC §10.10 v2) — panel UI, `/login`, every
      other API path (including admin GETs) dies at the edge as 403;
      Coolify is unreachable and un-fingerprintable from the internet.
@@ -458,7 +465,7 @@ git tag v1.2 && git push origin v1.2
      page shows a red "API access is turned off" callout until you do)
    - **Keys & Tokens → API Tokens** → Create: name `github-actions`,
      expiry `Never`, abilities **`Deploy` + `Write`** ☑ (Write is needed
-     by the branch-PATCH call; scope Resources to the Astrolabio app for
+     by the commit-PATCH call; scope Resources to the Astrolabio app for
      least privilege) → copy the token (shown once)
    - Leave the API IP allowlist empty (Access + WAF are the gates).
 
@@ -485,7 +492,7 @@ git tag v1.0 && git push origin v1.0      # release
 ```
 
 Rollback = redeploy any older tag: re-run the workflow for that tag
-(the pipeline PATCHes `git_branch` then POSTs uuid-only), or pick a
+(the pipeline resolves its sha, PATCHes `git_commit_sha`, then POSTs uuid-only), or pick a
 previous deployment in the Coolify UI's history and redeploy it.
 
 ### Troubleshooting
@@ -494,8 +501,9 @@ previous deployment in the Coolify UI's history and redeploy it.
 |---|---|
 | Action fails **403** | Access rejected it — service-token headers/secret wrong, or the service-token policy missing |
 | Action fails **401** | Coolify token wrong/expired, or API disabled (step 4) |
-| Branch-PATCH step fails **403** | token lacks the **Write** ability (step 4), or the WAF rule blocks PATCH (step 2 expression) |
-| Old error `400 "You can only use uuid or tag, not both"` | a pre-fix workflow sent `?uuid&tag` — the pipeline now PATCHes `git_branch` then POSTs uuid-only |
+| Commit-PATCH (pin) step fails **403** | token lacks the **Write** ability (step 4), or the WAF rule blocks PATCH (step 2 expression) |
+| Old error `400 "You can only use uuid or tag, not both"` | a pre-fix workflow sent `?uuid&tag` — the pipeline now PATCHes `git_commit_sha` then POSTs uuid-only |
+| Preview 503 after a release; webhook delivery "OK" but no deployment | `git_branch` was left on the tag — Coolify's PR-webhook matching (`where('git_branch', base_branch)`) found no app and dropped it (incident 2027-01-01). Fix: PATCH `git_branch` back to `main` (admin API via `webserver`), then close/reopen the PR to re-fire the webhook. The pipeline no longer moves `git_branch` (SPEC §10.9), so this should not recur. |
 | Action fails **404** | `COOLIFY_APP_UUID` wrong (check the app's Coolify URL) |
 | Action succeeds but wrong code | tag pushed before the workflow file existed — retag after this lands on `main` |
 | Any browser to `<HOOK_HOST>` gets 403 | **correct by design** — no human login exists there |
