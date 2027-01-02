@@ -992,14 +992,31 @@ pushes.** Owner convention: tags are `vM.M` (e.g. `v1.0`, `v1.1`).
 
 Flow: `git tag v1.2 && git push origin v1.2` → GitHub Actions
 (`.github/workflows/deploy.yml`, triggers on `push: tags: v*`, job
-declares `environment: AstrolabioSecrets`) → **two calls** through the
-gates: `PATCH /api/v1/applications/<uuid>` setting `git_branch=<tag>`
+declares `environment: AstrolabioSecrets`) → local step: resolve the
+tag to its commit sha (`git ls-remote`, peel `^{}` for annotated tags,
+no checkout) → **two calls** through the
+gates: `PATCH /api/v1/applications/<uuid>` setting `git_commit_sha=<sha>`
 (Write ability; Coolify's deploy API has **no git-ref parameter** —
 `uuid`+`tag` are mutually exclusive and `tag` means a Coolify resource
-*label*, verified in v4.7.13 source; the ref comes from the Branch
-field, checked out via `git clone -b`, which accepts tags) →
+*label*, verified in v4.7.13 source; the commit is **snapshotted into
+the deployment queue synchronously during the POST** and the build
+checks it out after `git clone -b main`) →
 `POST /api/v1/deploy?uuid=<uuid>` (Deploy ability) → Coolify builds
-**that exact tag** → prod. The WAF allows these two requests (plus GitHub's PR-webhook POST for previews, §10.10 — three patterns total, DEPLOY §8). `main` pushes do nothing
+**that exact commit** → prod.
+
+**`git_branch` stays `main` forever — releases never move it**
+(incident 2027-01-01, changelog 1.43): Coolify matches PR-webhook
+previews with `where('git_branch', base_branch)` (v4.7.13
+`Webhook/Github.php`), so the old `git_branch=<tag>` flow left the app
+on the tag after every release and the **next PR's preview webhook was
+silently dropped** (HTTP 200, "nothing to do" — bit PR #10 after v3.1;
+recovered by restoring `main` + close/reopen). A post-deploy branch
+restore was rejected: `git_branch` is read at *build* time, so it would
+race the queued job (and deployment-status polling to avoid the race is
+WAF-blocked). The commit pin is race-free by construction and persists
+between releases (a panel redeploy rebuilds the last release; the next
+release overwrites it); PR previews pass their own head sha explicitly
+and are unaffected. The WAF allows these two requests (plus GitHub's PR-webhook POST for previews, §10.10 — three patterns total, DEPLOY §8). `main` pushes do nothing
 (the old push-to-deploy webhook is disabled/removed).
 
 **Why GitHub can reach a LAN-only Coolify:** the call traverses a
@@ -1024,7 +1041,7 @@ the GitHub **environment `AstrolabioSecrets`**; the workflow declares
 | Where | Name | Purpose |
 |---|---|---|
 | GH secret | `COOLIFY_URL` | `https://<HOOK_HOST>` (value from `LOCAL-REFS.md`) |
-| GH secret | `COOLIFY_API_TOKEN` | Coolify API token, **Deploy + Write** abilities (Write for the branch PATCH; resource-scoped to the app) |
+| GH secret | `COOLIFY_API_TOKEN` | Coolify API token, **Deploy + Write** abilities (Write for the commit-PATCH; resource-scoped to the app) |
 | GH secret | `CF_ACCESS_CLIENT_ID` / `CF_ACCESS_CLIENT_SECRET` | Access service token (CI) |
 | GH variable | `COOLIFY_APP_UUID` | target application UUID |
 
@@ -1252,3 +1269,4 @@ comments are the record).
 | **1.40** | 2027-01-01 | **Flow diagram + §10.10 truth-alignment:** new `docs/DEPLOY.md` §0 — Mermaid chart of the whole dev/CI/CD/deploy flow (every trigger, every player; hygiene-checked: public hostnames + product names only). SPEC §10.10/§11.6 corrected to the FINAL preview shape after the TLS lesson: `dev-{{pr_id}}.samamba.dev` (one label = Universal SSL covers it), exact per-PR DNS via `preview-dns.yml` (wildcard DNS rejected by owner), tunnel wildcard route owner-edited. Historical changelog rows 1.34/1.35/1.38 keep the superseded designs on record. |
 | **1.41** | 2027-01-01 | **Sky strip v2.5 (§7.14-15 amendment, owner):** star tooltip box removed — the last box over the strip (tap on phone dropped a 240px panel over the map). Star tap/hover now renders `name · magnitude` as plain text at the bottom-left corner, stacking above the selected body name when both show. Frontend-only (SkyStrip + tests + en/pt-BR unchanged keys reuse), contract unchanged. |
 | **1.42** | 2027-01-01 | **Borderless sections (§7.15, owner design iteration):** the four page sections (form, wheel, sky strip, tabs) lose their card frame — border/radius/bg/shadow gone, section horizontal padding gone (content spans the full `main` gutter; lateral-space win on the phone). Titles + vertical rhythm separate sections ("markdown reading" feel). Tab strip keeps one hairline; active tab = gold text + 2px gold underline (folder-tab box removed). No restructure; inner content frames (tables, map, inputs, modal, provenance) untouched; print unaffected (§7.8 already strips section chrome). `cardClass` deleted. Frontend-only, contract unchanged. |
+| **1.43** | 2027-01-02 | **Release pipeline stops moving `git_branch` (§10.9 fix, incident):** every release PATCHed `git_branch=<tag>` and never restored it, so after v3.1 the app sat on `v3.1` — Coolify matches PR-webhook previews with `where('git_branch', base_branch)`, so PR #10's webhook matched zero apps and was **silently dropped** (HTTP 200 "nothing to do"; preview 503 for ~25 min, found by the owner's preview-link question; recovered by restoring `main` + close/reopen, source-verified in Coolify v4.7.13 `Webhook/Github.php`). Fix: `deploy.yml` resolves the tag → commit sha locally (`git ls-remote` peel `^{}`, no checkout) and PATCHes `git_commit_sha` instead — race-free because the commit is snapshotted into the queue synchronously during the POST, while `git_branch` is read at build time (a post-deploy branch restore would race the job; status polling to avoid that is WAF-blocked). `git_branch` now stays `main` forever → webhook matching cannot break again; previews unaffected (they pass their head sha explicitly — observed in queue rows). No WAF/infra change (PATCH pattern is path+method scoped). Side effect: distinct shas per release remove the false "already queued for this commit" dedup that `commit='HEAD'` caused across concurrent releases. |

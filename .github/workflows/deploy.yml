@@ -4,10 +4,22 @@
 # Why two calls: Coolify's deploy API has NO git-ref parameter — `uuid`
 # and `tag` are mutually exclusive (400 if both), and `tag` there means a
 # Coolify *resource label*, not a git ref (verified against v4.7.13
-# source). The git ref comes from the application's Branch field, and
-# Coolify checks it out with `git clone -b <field>`, which accepts tags.
-# So the pipeline: (1) PATCH the app's git_branch to the tag (needs the
-# Write ability), (2) POST the deploy by uuid (Deploy ability).
+# source). So the pipeline: (0) resolve the tag to its commit sha locally
+# (`git ls-remote`, peel `^{}` — no checkout needed), (1) PATCH the
+# app's git_commit_sha to that sha (needs the Write ability), (2) POST
+# the deploy by uuid (Deploy ability).
+#
+# Why git_commit_sha and NEVER git_branch (incident 2027-01-01,
+# SPEC §10.9 / changelog 1.43): Coolify matches PR-webhook previews with
+# `where('git_branch', base_branch)` — moving git_branch to the tag left
+# the app off `main` after every release, so the NEXT PR's preview
+# webhook matched zero apps and was silently dropped (200 "nothing to
+# do"). git_branch now stays `main` forever. The commit pin is
+# race-free: `queue_application_deployment` snapshots the commit into the
+# queue row synchronously during the POST, while git_branch is only read
+# at build time (`git clone -b main` + checkout of the pinned sha —
+# verified live in a deployment log). Previews pass their own head sha
+# explicitly, so a pin never leaks into a preview build.
 #
 # Required GitHub configuration — GitHub environment `AstrolabioSecrets`
 # (see docs/DEPLOY.md §8):
@@ -59,28 +71,51 @@ jobs:
           [ "$missing" -eq 0 ] || exit 1
           echo "All five credentials resolved from AstrolabioSecrets."
 
-      - name: Point the application at the tag (git_branch)
+      - name: Resolve the tag to its commit sha
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # Annotated tags: the ^{} pattern returns the peeled commit;
+          # lightweight tags have no peel line — fall back to the ref
+          # itself (which IS the commit for lightweight tags).
+          url="https://github.com/${GITHUB_REPOSITORY}.git"
+          sha="$(git ls-remote --tags "$url" "refs/tags/${TAG}^{}" | cut -f1 || true)"
+          if [ -z "$sha" ]; then
+            sha="$(git ls-remote --tags "$url" "refs/tags/${TAG}" | cut -f1 || true)"
+          fi
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
+            echo "::error::Tag ${TAG} did not resolve to a commit sha (got '${sha}')"
+            exit 1
+          fi
+          echo "Tag ${TAG} -> ${sha}"
+          echo "RELEASE_SHA=${sha}" >> "$GITHUB_ENV"
+
+      - name: Pin the release commit (git_commit_sha)
         env:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_API_TOKEN: ${{ secrets.COOLIFY_API_TOKEN }}
           COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
-          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           # --fail-with-body: print Coolify's JSON error on 4xx (the exact
           # blind spot that hid the "uuid or tag, not both" message before).
+          # git_commit_sha, NOT git_branch: the branch must stay 'main' so
+          # PR-webhook preview matching keeps working (SPEC §10.9, 1.43).
+          # The commit is snapshotted into the queue row during the POST
+          # below, so no restore step is needed and nothing races the build.
           curl -fsS --fail-with-body --max-time 30 --retry 2 -X PATCH \
             -H "Authorization: Bearer ${COOLIFY_API_TOKEN}" \
             -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
             -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
             -H "Content-Type: application/json" \
             -H "Accept: application/json" \
-            --data "{\"git_branch\":\"${TAG}\"}" \
+            --data "{\"git_commit_sha\":\"${RELEASE_SHA}\"}" \
             "${COOLIFY_URL}/api/v1/applications/${COOLIFY_APP_UUID}"
           echo
-          echo "App now tracks ${TAG}"
+          echo "App pinned to ${RELEASE_SHA} (git_branch untouched)"
 
       - name: Trigger the Coolify deploy
         env:
