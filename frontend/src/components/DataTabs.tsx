@@ -46,17 +46,13 @@ export function DataTabs({ activeTab, onTabChange, panels }: DataTabsProps) {
   };
 
   return (
-    <section
-      aria-label={t('tabs.label')}
-      data-testid="data-tabs"
-      className="mt-6 rounded-2xl border border-night-700 bg-night-900/70 shadow-2xl shadow-night-950/60"
-    >
+    <section aria-label={t('tabs.label')} data-testid="data-tabs" className="mt-6">
       <div
         role="tablist"
         aria-label={t('tabs.label')}
         data-print="hide"
         onKeyDown={handleKeyDown}
-        className="flex flex-wrap gap-1 border-b border-night-700 px-2 pt-2 sm:px-4"
+        className="flex flex-wrap gap-1 border-b border-night-700 pt-2"
       >
         {TAB_IDS.map((id) => {
           const active = activeTab === id;
@@ -75,8 +71,8 @@ export function DataTabs({ activeTab, onTabChange, panels }: DataTabsProps) {
               onClick={() => onTabChange(id)}
               className={
                 active
-                  ? '-mb-px rounded-t-lg border border-b-0 border-night-700 bg-night-900 px-4 py-2 text-sm font-semibold text-gold-200'
-                  : 'rounded-t-lg px-4 py-2 text-sm text-night-300 hover:text-gold-200'
+                  ? '-mb-px border-b-2 border-gold-400 px-4 py-2 text-sm font-semibold text-gold-200'
+                  : 'px-4 py-2 text-sm text-night-300 hover:text-gold-200'
               }
             >
               {t(`tabs.${id}`)}
@@ -93,7 +89,7 @@ export function DataTabs({ activeTab, onTabChange, panels }: DataTabsProps) {
           tabIndex={activeTab === id ? 0 : -1}
           style={activeTab === id ? undefined : { display: 'none' }}
           data-print={id === 'ingresses' ? 'exclude' : undefined}
-          className="p-3 sm:p-4"
+          className="py-3 sm:py-4"
         >
           {panels[id]}
         </div>

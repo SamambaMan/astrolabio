@@ -281,12 +281,7 @@ export function SkyStrip({
 
   if (!chart) {
     return (
-      <section
-        id="sky-strip"
-        aria-labelledby="sky-heading"
-        data-print="hide"
-        className="mt-5 rounded-2xl border border-night-700 bg-night-900/70 p-4 shadow-2xl shadow-night-950/60 sm:p-6"
-      >
+      <section id="sky-strip" aria-labelledby="sky-heading" data-print="hide" className="mt-5">
         {heading}
         <p className="flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-night-600 p-6 text-sm text-night-300">
           {t('sky.placeholder')}
@@ -316,7 +311,7 @@ export function SkyStrip({
       aria-labelledby="sky-heading"
       data-print="hide"
       data-testid="sky-strip-section"
-      className="mt-5 rounded-2xl border border-night-700 bg-night-900/70 p-4 shadow-2xl shadow-night-950/60 sm:p-6"
+      className="mt-5"
     >
       {heading}
       <div className="relative overflow-hidden rounded-xl border border-night-600 bg-night-850">

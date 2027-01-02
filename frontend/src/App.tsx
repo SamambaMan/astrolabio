@@ -24,7 +24,6 @@ import { PositionsTable } from './components/PositionsTable';
 import { PrintFooter, PrintHeader } from './components/PrintChrome';
 import { ProvenancePanel } from './components/ProvenancePanel';
 import { SkyStrip } from './components/SkyStrip';
-import { cardClass } from './components/styles';
 import type { TabId } from './components/tabIds';
 import type { ConstellationLabelEntry } from './components/WheelTooltip';
 import { applyDocumentLanguage, intlLocale } from './i18n';
@@ -488,12 +487,7 @@ export default function App() {
             onDstOverride={handleDstOverride}
           />
 
-          <section
-            id="chart-wheel"
-            aria-labelledby="wheel-heading"
-            aria-busy={computing}
-            className={`${cardClass} p-4 sm:p-6`}
-          >
+          <section id="chart-wheel" aria-labelledby="wheel-heading" aria-busy={computing}>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <div>
                 <h2 id="wheel-heading" className="font-display text-xl text-gold-200">
